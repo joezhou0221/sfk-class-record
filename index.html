@@ -1,0 +1,1769 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>SFK 课程记录表 — 语音一键生成</title>
+  <style>
+    body.standalone-fallback {
+      --background: #f5f5f4;
+      --content: #ffffff;
+      --card: #ffffff;
+      --border: #e4e4e7;
+      --card-border: #e4e4e7;
+      --foreground: #18181b;
+      --muted-foreground: #71717a;
+      --placeholder: #a1a1aa;
+      --primary: #18181b;
+      --primary-foreground: #ffffff;
+      --secondary: #f4f4f5;
+      --secondary-foreground: #27272a;
+      --error: #dc2626;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Password Gate */
+    #auth-gate {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    .auth-card {
+      width: 100%;
+      max-width: 360px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 26px 28px;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.08);
+      text-align: center;
+    }
+
+    .sfk-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: #18181b;
+      color: #ffffff;
+      font-weight: 900;
+      font-size: 14px;
+      letter-spacing: -0.04em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      user-select: none;
+    }
+    .sfk-badge-sm {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      font-size: 11px;
+    }
+    .sfk-badge::after {
+      content: "";
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #e11d48;
+    }
+    .sfk-badge-sm::after {
+      top: 4px;
+      right: 4px;
+      width: 5px;
+      height: 5px;
+    }
+
+    .auth-title {
+      margin: 14px 0 4px;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .auth-sub {
+      margin: 0 0 22px;
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+    }
+
+    .auth-input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 16px;
+      text-align: center;
+      letter-spacing: 0.25em;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .auth-input::placeholder {
+      letter-spacing: normal;
+      font-size: 13px;
+      color: var(--placeholder);
+    }
+    .auth-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.12);
+    }
+
+    .auth-err {
+      margin: 8px 0 0;
+      min-height: 18px;
+      font-size: 12px;
+      color: #e11d48;
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-6px); }
+      40%, 80% { transform: translateX(6px); }
+    }
+    .shake { animation: shake 0.32s ease-in-out; }
+
+    /* Main Container */
+    .container {
+      max-width: 840px;
+      margin: 0 auto;
+      padding: 18px 16px 36px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.25;
+    }
+    .brand p {
+      margin: 1px 0 0;
+      font-size: 12px;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Buttons */
+    button, .file-btn {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: opacity 0.15s, background 0.15s, border-color 0.15s;
+    }
+    button:hover, .file-btn:hover { opacity: 0.88; }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 9px 15px;
+      border-radius: 11px;
+    }
+    .btn-full {
+      width: 100%;
+      margin-top: 12px;
+      padding: 11px 16px;
+      font-size: 14px;
+    }
+    .btn-outline {
+      background: var(--card);
+      color: var(--foreground);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 13px;
+      border-radius: 11px;
+    }
+    .btn-soft {
+      background: var(--secondary);
+      color: var(--foreground);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 13px;
+      border-radius: 11px;
+    }
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted-foreground);
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 8px;
+    }
+    .btn-ghost:hover { color: var(--foreground); opacity: 1; }
+    .btn-icon {
+      padding: 7px;
+      border-radius: 10px;
+      color: var(--muted-foreground);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      display: inline-block;
+    }
+    .dot-amber { background: #f59e0b; }
+    .dot-green { background: #10b981; }
+
+    /* Voice Dialog Box */
+    .voice-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
+      margin-bottom: 18px;
+    }
+
+    .voice-textarea {
+      width: 100%;
+      min-height: 78px;
+      border: none;
+      background: transparent;
+      color: var(--foreground);
+      font-family: inherit;
+      font-size: 15px;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+    }
+    .voice-textarea::placeholder { color: var(--placeholder); }
+
+    .voice-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+      margin-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+
+    .voice-left, .voice-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .demo-chip {
+      background: var(--secondary);
+      color: var(--muted-foreground);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 8px;
+    }
+    .demo-chip:hover { color: var(--foreground); opacity: 1; }
+
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.45); }
+      70% { box-shadow: 0 0 0 11px rgba(225, 29, 72, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0); }
+    }
+    .recording-pulse {
+      animation: pulseRing 1.4s infinite;
+      background: #e11d48 !important;
+      color: #ffffff !important;
+    }
+
+    /* Preview Bar */
+    .preview-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .pill-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--secondary);
+      border: 1px solid var(--border);
+    }
+    .pill-btn {
+      font-size: 12px;
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-weight: 500;
+    }
+    .pill-btn.active {
+      background: var(--card);
+      color: var(--foreground);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .summary-txt {
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+
+    /* Paper Preview */
+    .paper-stage {
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
+      overflow-x: auto;
+      display: flex;
+      justify-content: center;
+    }
+
+    #preview-canvas {
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 60;
+      background: #18181b;
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 10px 16px;
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      width: 100%;
+      max-width: 440px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+    }
+    .modal-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .modal-head h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .modal-head p {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .sig-current {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 8px 12px;
+      margin-bottom: 12px;
+    }
+    .sig-pad-wrap {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #ffffff;
+      margin-top: 6px;
+    }
+    .sig-pad-canvas {
+      touch-action: none;
+      cursor: crosshair;
+      width: 100%;
+      height: 148px;
+      display: block;
+      background: #ffffff;
+    }
+    .modal-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .field-input {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 12.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      outline: none;
+    }
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    @media (max-width: 600px) {
+      .container { padding: 14px 12px 28px; }
+      .paper-stage { padding: 10px; }
+      .brand p { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- PASSWORD GATE -->
+  <main id="auth-gate">
+    <div id="auth-card" class="auth-card">
+      <div class="sfk-badge">SFK</div>
+      <h1 class="auth-title">SFK 课程记录表</h1>
+      <p class="auth-sub">机构导师内部工具 · 请输入访问密码</p>
+      <input
+        id="pass-input"
+        type="password"
+        inputmode="numeric"
+        autocomplete="current-password"
+        placeholder="请输入访问密码"
+        class="auth-input"
+        onkeydown="if (event.key === 'Enter') verifyPasscode();"
+      />
+      <div id="auth-err" class="auth-err"></div>
+      <button onclick="verifyPasscode()" class="btn-primary btn-full">进入工具</button>
+    </div>
+  </main>
+
+  <!-- MAIN VOICE WORKBENCH (Shown after unlocking) -->
+  <div id="main-app" class="container hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="sfk-badge sfk-badge-sm">SFK</div>
+        <div style="min-width:0">
+          <h1>SFK 课程记录表</h1>
+          <p>语音说一句 · 自动生成官方班课与 1对1 记录表图片</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button onclick="openModal('sig-modal')" class="btn-outline">
+          <span id="sig-dot" class="dot dot-amber"></span>
+          <span id="sig-entry-label">设置导师签字</span>
+        </button>
+
+        <button onclick="openModal('ai-modal')" title="高级设置（可选接入外部AI）" class="btn-outline btn-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+        </button>
+
+        <button onclick="lockApp()" title="锁定页面" class="btn-outline btn-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect width="18" height="11" x="3" y="11" rx="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- THE ONE VOICE DIALOG BOX -->
+    <section class="voice-card">
+      <textarea
+        id="voice-box"
+        class="voice-textarea"
+        oninput="onSpeechBoxInput()"
+        placeholder="点下方麦克风直接口述，或按 Mac 听写键（Fn连按两下）说话即可，例如：“下午三点半到五点半本科全日制，卢同学做了sketch页面和优绩主义moodboard，分析了排版案例，作业准备A3素描本”"
+      ></textarea>
+
+      <div class="voice-footer">
+        <div class="voice-left">
+          <button id="btn-voice" onclick="toggleVoiceInput()" class="btn-primary">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" x2="12" y1="19" y2="22"/>
+            </svg>
+            <span id="voice-label">语音输入</span>
+          </button>
+
+          <button onclick="runConversion(true)" class="btn-soft">立即转化</button>
+          <button id="btn-clear-box" onclick="clearVoiceBox()" class="btn-ghost hidden">清空</button>
+        </div>
+
+        <div class="voice-right">
+          <span style="font-size:12px;color:var(--muted-foreground)">试试：</span>
+          <button onclick="tryExample('studio')" class="demo-chip">班课示例</button>
+          <button onclick="tryExample('one_on_one')" class="demo-chip">1对1示例</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PREVIEW BAR + 1:1 OFFICIAL TABLE -->
+    <section>
+      <div class="preview-bar">
+        <div class="voice-left">
+          <div class="pill-group">
+            <button id="pill-studio" onclick="overrideMode('studio')" class="pill-btn active">Studio 班课</button>
+            <button id="pill-one" onclick="overrideMode('one_on_one')" class="pill-btn">1对1</button>
+          </div>
+          <span id="parsed-summary" class="summary-txt">等待语音输入，下方将自动填入预览</span>
+        </div>
+
+        <div class="voice-right">
+          <button onclick="copyImageToClipboard()" class="btn-primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect width="14" height="14" x="8" y="8" rx="2"/>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+            </svg>
+            <span>生成并复制图片</span>
+          </button>
+          <button onclick="downloadPNG()" class="btn-outline">下载 PNG</button>
+        </div>
+      </div>
+
+      <div id="print-stage" class="paper-stage">
+        <canvas id="preview-canvas"></canvas>
+      </div>
+    </section>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="hidden"></div>
+
+  <!-- MODAL: Teacher Signature -->
+  <div id="sig-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <h3>导师电子签字</h3>
+          <p>设置一次永久记住，自动签在班课与 1对1 表格里</p>
+        </div>
+        <button onclick="closeModal('sig-modal')" class="btn-ghost">关闭</button>
+      </div>
+
+      <div id="sig-current-wrap" class="sig-current hidden">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <span style="font-size:12px;color:#71717a;flex-shrink:0">当前已存：</span>
+          <img id="sig-current-img" src="" alt="当前签名" style="max-height:38px;max-width:160px;object-fit:contain" />
+        </div>
+        <button onclick="clearSignature()" class="btn-ghost" style="color:#e11d48">清除</button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px">
+        <span style="color:var(--muted-foreground)">方式一：直接手写签名</span>
+        <button onclick="resetSigPad()" class="btn-ghost">重写</button>
+      </div>
+      <div class="sig-pad-wrap">
+        <canvas id="sig-pad" width="420" height="148" class="sig-pad-canvas"></canvas>
+      </div>
+
+      <div class="modal-foot">
+        <label class="file-btn btn-soft">
+          方式二：上传签名截图（自动去白底）
+          <input type="file" accept="image/*" onchange="handleSignatureUpload(event)" class="hidden" />
+        </label>
+        <button onclick="confirmSigPad()" class="btn-primary">保存手写签名</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Optional External AI Setting -->
+  <div id="ai-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <h3>白话转化引擎设置</h3>
+          <p>默认内置离线解析引擎，无需配置 Key 即可直接用</p>
+        </div>
+        <button onclick="closeModal('ai-modal')" class="btn-ghost">关闭</button>
+      </div>
+
+      <p style="margin:0 0 12px;font-size:12px;color:var(--muted-foreground);background:var(--secondary);padding:10px 12px;border-radius:10px">
+        如希望用 DeepSeek / OpenAI 等大模型做更深度润色，可在此填入你自己的接口信息（仅存在你的本机浏览器，不上传任何服务器）。
+      </p>
+
+      <input id="ai-base-url" type="text" placeholder="Base URL，如 https://api.deepseek.com/v1" class="field-input" />
+      <div class="field-row">
+        <input id="ai-model" type="text" placeholder="模型名，如 deepseek-chat" class="field-input" />
+        <input id="ai-key" type="password" placeholder="API Key（留空走离线）" class="field-input" />
+      </div>
+
+      <div class="modal-foot" style="justify-content:flex-end">
+        <button onclick="closeModal('ai-modal')" class="btn-ghost">取消</button>
+        <button onclick="saveAISettings()" class="btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function ensureStandaloneTheme() {
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+      if (!bg) document.body.classList.add('standalone-fallback');
+    })();
+
+    // =========================================================================
+    // Password Gate (Salted Hash — works identically on HTTPS, HTTP, and file://)
+    // =========================================================================
+    const AUTH_KEY = 'sfk_unlocked_v1';
+    const PASS_DIGEST = '5a7e517776613207';
+
+    function hashPasscode(raw) {
+      const s = 'sfk::2026::' + String(raw || '').trim();
+      let a = 2166136261 >>> 0, b = 0x9e3779b9 >>> 0;
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619) >>> 0;
+        b = Math.imul(b ^ (c + i * 31), 2246822519) >>> 0;
+      }
+      return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+    }
+
+    function isUnlocked() {
+      try { return localStorage.getItem(AUTH_KEY) === PASS_DIGEST; } catch { return false; }
+    }
+
+    function enterApp() {
+      document.getElementById('auth-gate').classList.add('hidden');
+      document.getElementById('main-app').classList.remove('hidden');
+      renderCanvas();
+    }
+
+    function verifyPasscode() {
+      const inp = document.getElementById('pass-input');
+      const err = document.getElementById('auth-err');
+      const card = document.getElementById('auth-card');
+      if (hashPasscode(inp.value) === PASS_DIGEST) {
+        err.textContent = '';
+        try { localStorage.setItem(AUTH_KEY, PASS_DIGEST); } catch {}
+        enterApp();
+      } else {
+        err.textContent = '密码不正确，请重新输入';
+        card.classList.remove('shake');
+        void card.offsetWidth;
+        card.classList.add('shake');
+        inp.select();
+      }
+    }
+
+    function lockApp() {
+      try { localStorage.removeItem(AUTH_KEY); } catch {}
+      document.getElementById('pass-input').value = '';
+      document.getElementById('auth-err').textContent = '';
+      document.getElementById('main-app').classList.add('hidden');
+      document.getElementById('auth-gate').classList.remove('hidden');
+      setTimeout(() => document.getElementById('pass-input').focus(), 50);
+    }
+
+    // Embedded Official SFK Logos (verified byte-for-byte from uploaded templates)
+    const SFK_LOGO_URI = "data:image/png;base64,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";
+    const SFK_CN_LOGO_URI = "data:image/png;base64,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";
+
+    const LOGO_IMGS = { sfk: null, cn: null };
+    function preloadLogos(cb) {
+      let n = 0;
+      const done = () => { if (++n === 2 && cb) cb(); };
+      const i1 = new Image();
+      i1.onload = () => { LOGO_IMGS.sfk = i1; done(); };
+      i1.onerror = done;
+      i1.src = SFK_LOGO_URI;
+
+      const i2 = new Image();
+      i2.onload = () => { LOGO_IMGS.cn = i2; done(); };
+      i2.onerror = done;
+      i2.src = SFK_CN_LOGO_URI;
+    }
+
+    // =========================================================================
+    // Persistent Local Settings (Teacher Signature & Optional AI Key ONLY)
+    // =========================================================================
+    const STORE_KEY = 'sfk_voice_minimal_v2';
+
+    function formatToday(sep) {
+      const d = new Date();
+      return `${d.getFullYear()}${sep}${d.getMonth() + 1}${sep}${d.getDate()}`;
+    }
+
+    let prefs = loadPrefs();
+    let sigImageObj = null;
+
+    let currentRecord = {
+      mode: 'studio',
+      courseName: '本科全日制-记录表',
+      date: formatToday('\\'),
+      checkIn: '',
+      checkOut: '',
+      hours: '',
+      lessonNum: '',
+      homeworkDone: 'none',
+      content: '',
+      homework: '',
+      unfinishedSign: ''
+    };
+
+    function loadPrefs() {
+      try {
+        const raw = localStorage.getItem(STORE_KEY);
+        if (!raw) return { sigDataUrl: '', ai: { baseUrl: '', model: 'deepseek-chat', apiKey: '' } };
+        const p = JSON.parse(raw);
+        return {
+          sigDataUrl: p.sigDataUrl || '',
+          ai: { baseUrl: '', model: 'deepseek-chat', apiKey: '', ...(p.ai || {}) }
+        };
+      } catch {
+        return { sigDataUrl: '', ai: { baseUrl: '', model: 'deepseek-chat', apiKey: '' } };
+      }
+    }
+
+    function savePrefs() {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(prefs)); } catch {}
+    }
+
+    // =========================================================================
+    // Voice Input (Web Speech API zh-CN + Auto-Convert)
+    // =========================================================================
+    let recognition = null;
+    let isRecording = false;
+    let speechPrefix = '';
+    let autoConvertTimer = null;
+
+    function toggleVoiceInput() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        showToast('当前环境不支持直接调麦克风，点进输入框按 Mac 听写键（Fn×2）即可说话');
+        document.getElementById('voice-box').focus();
+        return;
+      }
+      if (isRecording && recognition) {
+        recognition.stop();
+        return;
+      }
+      try {
+        recognition = new SR();
+        recognition.lang = 'zh-CN';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        const box = document.getElementById('voice-box');
+        speechPrefix = box.value.trim();
+
+        recognition.onstart = () => {
+          isRecording = true;
+          document.getElementById('btn-voice').classList.add('recording-pulse');
+          document.getElementById('voice-label').textContent = '正在听你说… 点此完成';
+        };
+
+        recognition.onresult = (event) => {
+          let fin = '', inter = '';
+          for (let i = 0; i < event.results.length; i++) {
+            const t = event.results[i][0].transcript;
+            if (event.results[i].isFinal) fin += t;
+            else inter += t;
+          }
+          box.value = (speechPrefix ? speechPrefix + ' ' : '') + fin + inter;
+          updateClearBtn();
+          scheduleAutoConvert();
+        };
+
+        recognition.onerror = (event) => {
+          stopVoiceUI();
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            showToast('未获麦克风权限，点进输入框按 Mac 听写键（Fn×2）或在 Chrome/Safari 中允许麦克风');
+          } else {
+            showToast('语音中断：' + event.error);
+          }
+        };
+
+        recognition.onend = () => {
+          stopVoiceUI();
+          if (document.getElementById('voice-box').value.trim()) runConversion(false);
+        };
+
+        recognition.start();
+      } catch {
+        stopVoiceUI();
+        showToast('无法开启麦克风，点进输入框按 Mac 听写键（Fn×2）即可');
+      }
+    }
+
+    function stopVoiceUI() {
+      isRecording = false;
+      document.getElementById('btn-voice').classList.remove('recording-pulse');
+      document.getElementById('voice-label').textContent = '语音输入';
+    }
+
+    function updateClearBtn() {
+      const hasVal = Boolean(document.getElementById('voice-box').value.trim());
+      document.getElementById('btn-clear-box').classList.toggle('hidden', !hasVal);
+    }
+
+    function onSpeechBoxInput() {
+      updateClearBtn();
+      scheduleAutoConvert();
+    }
+
+    function scheduleAutoConvert() {
+      clearTimeout(autoConvertTimer);
+      if (prefs.ai && prefs.ai.apiKey && prefs.ai.baseUrl) return;
+      autoConvertTimer = setTimeout(() => {
+        if (document.getElementById('voice-box').value.trim()) runConversion(false);
+      }, 450);
+    }
+
+    function clearVoiceBox() {
+      document.getElementById('voice-box').value = '';
+      updateClearBtn();
+      currentRecord = {
+        mode: currentRecord.mode,
+        courseName: currentRecord.mode === 'studio' ? '本科全日制-记录表' : '作品集 1对1 辅导',
+        date: formatToday(currentRecord.mode === 'studio' ? '\\' : '/'),
+        checkIn: '', checkOut: '', hours: '', lessonNum: '',
+        homeworkDone: 'none', content: '', homework: '', unfinishedSign: ''
+      };
+      document.getElementById('parsed-summary').textContent = '等待语音输入，下方将自动填入预览';
+      renderCanvas();
+    }
+
+    function tryExample(type) {
+      const box = document.getElementById('voice-box');
+      if (type === 'studio') {
+        box.value = '今天下午三点半到五点半本科全日制，卢同学今天做了sketch页面，还头脑风暴了优绩主义主题的moodboard，带他分析了优秀案例如何发展页面和排版，作业回去准备A3素描本；林同学页面转纸完成加一页一共15页，回去继续完成调研；陈同学基础课做了修图和书籍排版，作业积累更多图像素材。另外陈同学上次作业没完成。';
+      } else {
+        box.value = '今天上午10点到12点，第6次课，给王同学上的作品集1对1辅导，上节课作业按时完成了。今天主要梳理了项目二的调研逻辑，讨论了拼贴实验手法，一起看了三个当代艺术参考案例，下节课之前把6张拼贴实验做完并排成2页电子版。';
+      }
+      updateClearBtn();
+      runConversion(true);
+    }
+
+    // =========================================================================
+    // Smart Offline Speech/Colloquial → Structured SFK Form Engine
+    // =========================================================================
+    function cnNumToInt(str) {
+      if (!str) return NaN;
+      if (/^\d+$/.test(str)) return parseInt(str, 10);
+      const map = { '零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
+      if (str === '十') return 10;
+      if (str.startsWith('十')) return 10 + (map[str[1]] || 0);
+      if (str.endsWith('十')) return (map[str[0]] || 1) * 10;
+      const parts = str.split('十');
+      if (parts.length === 2) return (map[parts[0]] || 1) * 10 + (map[parts[1]] || 0);
+      let out = '';
+      for (const ch of str) { if (ch in map) out += map[ch]; }
+      return out ? parseInt(out, 10) : NaN;
+    }
+
+    function calcHours(start, end) {
+      const m1 = start.match(/^(\d{1,2})[:：](\d{2})$/);
+      const m2 = end.match(/^(\d{1,2})[:：](\d{2})$/);
+      if (!m1 || !m2) return '';
+      const a = parseInt(m1[1], 10) * 60 + parseInt(m1[2], 10);
+      const b = parseInt(m2[1], 10) * 60 + parseInt(m2[2], 10);
+      if (b <= a) return '';
+      return `${Math.round(((b - a) / 60) * 10) / 10}H`;
+    }
+
+    function parseTimeToken(raw, hint) {
+      const s = raw.trim();
+      let h = NaN, m = 0;
+      let period = hint || '';
+      if (/早上|上午/.test(s)) period = 'am';
+      else if (/下午|傍晚|晚上|晚间/.test(s)) period = 'pm';
+      else if (/中午/.test(s)) period = 'noon';
+
+      const clean = s.replace(/^(早上|上午|中午|下午|傍晚|晚上|晚间)/, '').trim();
+      const cm = clean.match(/^(\d{1,2})[:：](\d{2})$/);
+      if (cm) {
+        h = parseInt(cm[1], 10);
+        m = parseInt(cm[2], 10);
+      } else {
+        const cn = clean.match(/^([零一二两三四五六七八九十\d]{1,3})点(半|整|([零一二两三四五六七八九十\d]{1,3})分?)?$/);
+        if (cn) {
+          h = cnNumToInt(cn[1]);
+          if (cn[2] === '半') m = 30;
+          else if (cn[3]) m = cnNumToInt(cn[3]) || 0;
+        }
+      }
+      if (isNaN(h)) return null;
+      if (period === 'pm' && h >= 1 && h <= 11) h += 12;
+      if (period === 'noon' && h >= 1 && h <= 5) h += 12;
+      return { h, m, period, formatted: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` };
+    }
+
+    function polishPhrase(raw, isHomework) {
+      let s = raw.trim();
+      s = s.replace(/^(今天|本节课|这节课|刚才|主要|主要是|然后|就是|还有|顺便|同时|另外|并且|以及|我们|老师|我|一起)+/g, '');
+      s = s.replace(/^(给|带|帮|和|跟)(他|她|同学|学生)?(一起)?/g, '');
+      s = s.replace(/^(基础课|BTEC|专业课)做了?/i, '$1：');
+      s = s.replace(/^(主要)?(做了|讲了|聊了|看了|学了|练习了|完成了|上了|写了|画了)/g, (m) => {
+        if (/讲了/.test(m)) return '讲解';
+        if (/聊了/.test(m)) return '探讨';
+        if (/看了/.test(m)) return '分析';
+        if (/练/.test(m)) return '课堂练习：';
+        return '';
+      });
+      s = s.replace(/^(的|了|呢|啊|吧|一下|一些|几个|三个|两个)+/g, '').trim();
+      if (!s) return '';
+
+      s = s.replace(/sketch/gi, 'Sketch');
+      s = s.replace(/mood\s*board/gi, 'Moodboard');
+      s = s.replace(/btec/gi, 'BTEC');
+      s = s.replace(/加一页|加1页|\+1页/g, '+1');
+      s = s.replace(/一共(\d+)页/g, '共$1页');
+      s = s.replace(/\+1(?=共\d+页)/g, '+1；');
+      s = s.replace(/几个优秀案例|优秀案例/g, '优秀参考案例');
+
+      if (!isHomework) {
+        if (/Moodboard/i.test(s) && /头脑风暴/.test(s)) {
+          const topic = s.replace(/.*头脑风暴了?/, '').replace(/的?Moodboard/i, '').trim();
+          return topic
+            ? `Moodboard头脑风暴：确认方向与主题（${topic.replace(/主题$/, '')}）`
+            : 'Moodboard头脑风暴：梳理视觉方向与关键词';
+        }
+        if (/Sketch/i.test(s) && s.length < 18) return s.replace(/页面$/, '页面推进');
+        if (/案例/.test(s) && !/^案例解析/.test(s)) {
+          const core = s.replace(/^(一起)?(分析了?|看了?|研究了?|结合)?(几个|三个|两个|一些)?/, '').trim();
+          return `案例解析：${core}`;
+        }
+        s = s.replace(/^讨论了?/, '探讨').replace(/^梳理了?/, '梳理');
+        s = s.replace(/修图和书籍排版/g, '修图与书籍排版');
+      } else {
+        let prev = '';
+        while (prev !== s) {
+          prev = s;
+          s = s.replace(/^(课后作业|作业|回去|回家|下节课之前|下节课前|下次课前|课下|课后)(需要|要|是|去)?[:：]?\s*/, '');
+        }
+        s = s.replace(/^把/, '完成');
+        s = s.replace(/做完并排成/g, '，并整理排版成');
+        s = s.replace(/买(?=A3|素描本|材料)/, '准备');
+        if (!s) return '';
+      }
+      return s.replace(/[，。；;]+$/, '').trim();
+    }
+
+    function parseLocally(text) {
+      let remaining = text.trim();
+      const notes = [];
+
+      const is1v1 = /1对1|一对一|1v1|第[一二两三四五六七八九十\d]+次课|上节课作业|上次作业按时/i.test(remaining);
+      const isStudio = /班课|全日制|studio|多人/i.test(remaining);
+      let mode = is1v1 && !isStudio ? 'one_on_one' : 'studio';
+
+      const now = new Date();
+      let dObj = { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate() };
+      const fullD = remaining.match(/(\d{4})\s*[年\/\\.-]\s*(\d{1,2})\s*[月\/\\.-]\s*(\d{1,2})\s*[日号]?/);
+      const mdD = !fullD && remaining.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
+      if (fullD) {
+        dObj = { y: fullD[1], m: parseInt(fullD[2], 10), d: parseInt(fullD[3], 10) };
+        remaining = remaining.replace(fullD[0], ' ');
+      } else if (mdD) {
+        dObj = { y: now.getFullYear(), m: parseInt(mdD[1], 10), d: parseInt(mdD[2], 10) };
+        remaining = remaining.replace(mdD[0], ' ');
+      } else if (/昨天/.test(remaining)) {
+        const t = new Date(now.getTime() - 86400000);
+        dObj = { y: t.getFullYear(), m: t.getMonth() + 1, d: t.getDate() };
+        remaining = remaining.replace(/昨天/g, '');
+      } else if (/前天/.test(remaining)) {
+        const t = new Date(now.getTime() - 172800000);
+        dObj = { y: t.getFullYear(), m: t.getMonth() + 1, d: t.getDate() };
+        remaining = remaining.replace(/前天/g, '');
+      } else if (/今天/.test(remaining)) {
+        remaining = remaining.replace(/^今天/, '');
+      }
+
+      let checkIn = '', checkOut = '', hours = '';
+      const tPat = '(?:(?:早上|上午|中午|下午|傍晚|晚上|晚间)?(?:\\d{1,2}[:：]\\d{2}|[零一二两三四五六七八九十\\d]{1,3}点(?:半|整|[零一二两三四五六七八九十\\d]{1,3}分?)?))';
+      const tr = remaining.match(new RegExp(`(${tPat})\\s*(?:到|至|-|~|—)\\s*(${tPat})`));
+      if (tr) {
+        const t1 = parseTimeToken(tr[1], '');
+        const t2 = parseTimeToken(tr[2], t1 ? t1.period : '');
+        if (t1 && t2) {
+          if (!t1.period && t1.h >= 1 && t1.h <= 7 && t2.h <= 11) {
+            t1.h += 12; t2.h += 12;
+            t1.formatted = `${String(t1.h).padStart(2, '0')}:${String(t1.m).padStart(2, '0')}`;
+            t2.formatted = `${String(t2.h).padStart(2, '0')}:${String(t2.m).padStart(2, '0')}`;
+          }
+          checkIn = t1.formatted;
+          checkOut = t2.formatted;
+          hours = calcHours(checkIn, checkOut);
+          notes.push(`${checkIn}–${checkOut}${hours ? ` (${hours})` : ''}`);
+          remaining = remaining.replace(tr[0], '，');
+        }
+      } else {
+        const durM = remaining.match(/([一二两三四五六七八九\d]+)(?:个)?(半)?小时/);
+        if (durM) {
+          const base = cnNumToInt(durM[1]);
+          if (!isNaN(base)) {
+            hours = `${base + (durM[2] ? 0.5 : 0)}H`;
+            notes.push(hours);
+            remaining = remaining.replace(durM[0], '，');
+          }
+        }
+      }
+
+      let lessonNum = '';
+      const ln = remaining.match(/第\s*([一二两三四五六七八九十\d]{1,3})\s*(?:次课|节课|次)/);
+      if (ln) {
+        const n = cnNumToInt(ln[1]);
+        if (!isNaN(n)) {
+          lessonNum = String(n);
+          notes.push(`第${lessonNum}次课`);
+          remaining = remaining.replace(ln[0], '，');
+        }
+      }
+
+      const stuPat = '[\\u4e00-\\u9fa5]{1,2}同学';
+      const unfinished = [];
+      remaining = remaining.replace(new RegExp(`(?:另外|还有)?\\s*(${stuPat})\\s*(?:上次|上节课)?作业(?:没完成|未完成|没做完|没有完成|未交|没交)[^。；;]*[。；;]?`, 'g'), (_, s) => {
+        if (!unfinished.includes(s)) unfinished.push(s);
+        return '';
+      });
+
+      let homeworkDone = 'none';
+      const noHwRe = /(?:上节课|上次)(?:的)?作业.{0,6}(?:没完成|未完成|没做完|没有完成|未按时|没交)[，。；;]?/;
+      const yesHwRe = /(?:上节课|上次)(?:的)?作业.{0,6}(?:按时|按量|完成了|做完了|已交|交了|有完成)[，。；;]?/;
+      if (noHwRe.test(remaining)) {
+        homeworkDone = 'no';
+        notes.push('上节作业：否');
+        remaining = remaining.replace(noHwRe, '，');
+      } else if (yesHwRe.test(remaining)) {
+        homeworkDone = 'yes';
+        notes.push('上节作业：是');
+        remaining = remaining.replace(yesHwRe, '，');
+      }
+
+      let courseName = '';
+      const courseRules = [
+        { re: /本科全日制(?:班课|记录表)?/, val: '本科全日制-记录表' },
+        { re: /作品集\s*(?:1对1|一对一|1v1)(?:辅导)?/i, val: '作品集 1对1 辅导' },
+        { re: /BTEC\s*(?:1对1|一对一|1v1)/i, val: 'BTEC 1对1' },
+        { re: /BTEC\s*班课/i, val: 'BTEC 班课-记录表' },
+        { re: /基础课\s*(?:1对1|一对一|1v1)/i, val: '基础课 1对1' },
+        { re: /(?:上的|上了)?\s*(?:1对1|一对一|1v1)(?:辅导|课程)?/i, val: '作品集 1对1 辅导' }
+      ];
+      for (const cr of courseRules) {
+        if (cr.re.test(remaining)) {
+          courseName = cr.val;
+          remaining = remaining.replace(new RegExp(`(?:上的|上了|给${stuPat}上的)?` + cr.re.source + '[，。；;\\s]*', cr.re.flags), (m, off) => off < 40 ? '，' : m);
+          break;
+        }
+      }
+      if (!courseName) {
+        if (/^[\s，。；;]*基础课/.test(remaining)) courseName = '基础课-记录表';
+        else courseName = mode === 'studio' ? '本科全日制-记录表' : '作品集 1对1 辅导';
+      }
+
+      const rawSegs = remaining.split(/[；;\n]+/).map(s => s.trim()).filter(Boolean);
+      const segments = [];
+      for (const seg of rawSegs) {
+        const matches = [...seg.matchAll(new RegExp(`(?:^|[，。\\s])(?:给)?(${stuPat})`, 'g'))];
+        if (matches.length > 1) {
+          for (let i = 0; i < matches.length; i++) {
+            const a = matches[i].index;
+            const b = i + 1 < matches.length ? matches[i + 1].index : seg.length;
+            const sub = seg.slice(a, b).replace(/^[，。\s]+/, '').trim();
+            if (sub) segments.push(sub);
+          }
+        } else {
+          segments.push(seg);
+        }
+      }
+      if (segments.length >= 2 && !is1v1) mode = 'studio';
+
+      const contentBlocks = [];
+      const hwBlocks = [];
+      let stuCount = 0;
+
+      for (const seg of segments) {
+        let s = seg.replace(/^[，。、\s]+/, '').trim();
+        if (!s) continue;
+
+        let stuName = '';
+        const lead = s.match(new RegExp(`^(?:今天)?(?:给)?(${stuPat})(?:今天|本节课|这边)?[：:，,\\s]*`));
+        if (lead) {
+          stuName = lead[1];
+          stuCount++;
+          s = s.slice(lead[0].length).trim();
+        } else {
+          const mid = s.match(new RegExp(`(?:给|带)(${stuPat})`));
+          if (mid) {
+            stuName = mid[1];
+            s = s.replace(mid[0], '').trim();
+          }
+        }
+
+        const clauses = s.split(/[，,。]+|\s{1,}(?=(?:作业|课后作业|回去|下节课|还|带|分析|头脑风暴|讨论|梳理|一起|基础课|页面|Sketch|Moodboard))/i)
+          .map(c => c.trim()).filter(Boolean);
+
+        const cItems = [];
+        const hItems = [];
+        let inHw = false;
+
+        for (const cl of clauses) {
+          if (/^(课后作业|作业|回去|回家|下节课之前|下节课前|下次课前|课下|课后|需要回去)/.test(cl)) {
+            inHw = true;
+          } else if (/(?:课后作业|作业是|作业[:：]|回去(?:准备|继续|完成|把|做|画|买)|下节课(?:之)?前)/.test(cl)) {
+            const idx = cl.search(/(?:课后作业|作业|回去|下节课(?:之)?前)/);
+            if (idx > 2) {
+              const l = polishPhrase(cl.slice(0, idx), false);
+              if (l) cItems.push(l);
+              const r = polishPhrase(cl.slice(idx), true);
+              if (r) hItems.push(r);
+              inHw = true;
+              continue;
+            } else {
+              inHw = true;
+            }
+          }
+
+          const cleaned = polishPhrase(cl, inHw);
+          if (cleaned) (inHw ? hItems : cItems).push(cleaned);
+        }
+
+        const fmt = (arr) => arr.length <= 1 ? arr.join('') : arr.map((x, i) => `${i + 1}. ${x}`).join('\n');
+        if (cItems.length) contentBlocks.push(stuName && mode === 'studio' ? `${stuName}：\n${fmt(cItems)}` : fmt(cItems));
+        if (hItems.length) hwBlocks.push(stuName && mode === 'studio' ? `${stuName}：\n${fmt(hItems)}` : fmt(hItems));
+      }
+
+      if (stuCount > 0 && mode === 'studio') notes.push(`${stuCount}位同学`);
+      if (unfinished.length) notes.push(`未完成作业：${unfinished.join('、')}`);
+
+      const sep = mode === 'studio' ? '\\' : '/';
+      return {
+        mode,
+        courseName,
+        date: `${dObj.y}${sep}${dObj.m}${sep}${dObj.d}`,
+        checkIn,
+        checkOut,
+        hours,
+        lessonNum,
+        homeworkDone,
+        content: contentBlocks.join('\n\n'),
+        homework: hwBlocks.join('\n\n'),
+        unfinishedSign: unfinished.join('、'),
+        summary: notes.length ? `已识别：${notes.join(' · ')}` : '已自动整理填入表格，确认后点击生成图片'
+      };
+    }
+
+    async function parseWithOptionalAI(rawText) {
+      const { baseUrl, model, apiKey } = prefs.ai || {};
+      if (!apiKey || !baseUrl) return null;
+      const endpoint = baseUrl.replace(/\/+$/, '') + '/chat/completions';
+      const sys = `你是SFK斯芬克教务助理。将老师的口语语音记录转为严格JSON（无任何多余文字或Markdown）：
+{"mode":"studio或one_on_one","courseName":"课程名","date":"日期(班课用2026\\\\12\\\\1，1对1用2026/12/1)","checkIn":"HH:MM","checkOut":"HH:MM","hours":"如2H","lessonNum":"纯数字或空","homeworkDone":"yes或no或none","content":"规范分点课程内容","homework":"规范课后作业","unfinishedSign":"未完成作业学生姓名或空"}`;
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: model || 'deepseek-chat',
+          temperature: 0.2,
+          messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content: `今天日期：${formatToday('/')}；口述内容：${rawText}` }
+          ]
+        })
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const txt = (data.choices?.[0]?.message?.content || '').replace(/^```json\s*/i, '').replace(/```$/, '').trim();
+      return JSON.parse(txt);
+    }
+
+    async function runConversion(showFeedbackToast) {
+      const raw = document.getElementById('voice-box').value.trim();
+      if (!raw) {
+        if (showFeedbackToast) showToast('请先语音输入或说一句话');
+        return;
+      }
+
+      let parsed = null;
+      let viaAI = false;
+      if (prefs.ai && prefs.ai.apiKey && prefs.ai.baseUrl) {
+        document.getElementById('parsed-summary').textContent = 'AI 正在转化润色…';
+        try {
+          parsed = await parseWithOptionalAI(raw);
+          viaAI = true;
+        } catch {
+          showToast('外部 AI 暂不可用，已自动使用离线引擎转化');
+        }
+      }
+
+      if (!parsed) parsed = parseLocally(raw);
+
+      currentRecord = {
+        mode: parsed.mode === 'one_on_one' ? 'one_on_one' : 'studio',
+        courseName: parsed.courseName || (parsed.mode === 'one_on_one' ? '作品集 1对1 辅导' : '本科全日制-记录表'),
+        date: parsed.date || formatToday(parsed.mode === 'one_on_one' ? '/' : '\\'),
+        checkIn: parsed.checkIn || '',
+        checkOut: parsed.checkOut || '',
+        hours: parsed.hours || (parsed.checkIn && parsed.checkOut ? calcHours(parsed.checkIn, parsed.checkOut) : ''),
+        lessonNum: parsed.lessonNum || '',
+        homeworkDone: parsed.homeworkDone || 'none',
+        content: parsed.content || '',
+        homework: parsed.homework || '',
+        unfinishedSign: parsed.unfinishedSign || ''
+      };
+
+      updateModePills();
+      document.getElementById('parsed-summary').textContent = viaAI
+        ? 'AI 已深度润色并填入预览，确认即可生成图片'
+        : (parsed.summary || '已自动填入预览，确认即可生成图片');
+      renderCanvas();
+      if (showFeedbackToast) showToast('已自动转化，确认无误点击「生成并复制图片」');
+    }
+
+    function overrideMode(mode) {
+      currentRecord.mode = mode;
+      if (mode === 'studio') {
+        currentRecord.date = (currentRecord.date || formatToday('\\')).replace(/\//g, '\\');
+        if (!currentRecord.hours && currentRecord.checkIn && currentRecord.checkOut) {
+          currentRecord.hours = calcHours(currentRecord.checkIn, currentRecord.checkOut);
+        }
+        if (/1对1|1v1/i.test(currentRecord.courseName)) currentRecord.courseName = '本科全日制-记录表';
+      } else {
+        currentRecord.date = (currentRecord.date || formatToday('/')).replace(/\\/g, '/');
+        if (/全日制|班课/.test(currentRecord.courseName)) currentRecord.courseName = '作品集 1对1 辅导';
+      }
+      updateModePills();
+      renderCanvas();
+    }
+
+    function updateModePills() {
+      const isS = currentRecord.mode === 'studio';
+      document.getElementById('pill-studio').classList.toggle('active', isS);
+      document.getElementById('pill-one').classList.toggle('active', !isS);
+    }
+
+    // =========================================================================
+    // Teacher Signature (Upload with Auto White Removal + Hand-Draw Pad)
+    // =========================================================================
+    function loadSignatureImg(dataUrl, cb) {
+      if (!dataUrl) { sigImageObj = null; if (cb) cb(); return; }
+      const img = new Image();
+      img.onload = () => { sigImageObj = img; if (cb) cb(); };
+      img.onerror = () => { sigImageObj = null; if (cb) cb(); };
+      img.src = dataUrl;
+    }
+
+    function updateSigUI() {
+      const hasSig = Boolean(prefs.sigDataUrl);
+      const dot = document.getElementById('sig-dot');
+      dot.className = hasSig ? 'dot dot-green' : 'dot dot-amber';
+      document.getElementById('sig-entry-label').textContent = hasSig ? '导师已签字' : '设置导师签字';
+      const wrap = document.getElementById('sig-current-wrap');
+      if (hasSig) {
+        document.getElementById('sig-current-img').src = prefs.sigDataUrl;
+        wrap.classList.remove('hidden');
+      } else {
+        wrap.classList.add('hidden');
+      }
+    }
+
+    function removeWhiteAndTrim(img) {
+      const maxW = 600;
+      const sc = img.width > maxW ? maxW / img.width : 1;
+      const w = Math.max(1, Math.round(img.width * sc));
+      const h = Math.max(1, Math.round(img.height * sc));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const id = ctx.getImageData(0, 0, w, h);
+      const d = id.data;
+      let minX = w, minY = h, maxX = 0, maxY = 0;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          if (d[i + 3] < 20 || lum > 225) {
+            d[i + 3] = 0;
+          } else {
+            if (lum > 180) d[i + 3] = Math.round(((225 - lum) / 45) * 255);
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      ctx.putImageData(id, 0, 0);
+      if (maxX <= minX || maxY <= minY) return c.toDataURL('image/png');
+      const pad = 6;
+      const cx = Math.max(0, minX - pad), cy = Math.max(0, minY - pad);
+      const cw = Math.min(w - cx, maxX - minX + pad * 2);
+      const ch = Math.min(h - cy, maxY - minY + pad * 2);
+      const out = document.createElement('canvas');
+      out.width = cw; out.height = ch;
+      out.getContext('2d').drawImage(c, cx, cy, cw, ch, 0, 0, cw, ch);
+      return out.toDataURL('image/png');
+    }
+
+    function handleSignatureUpload(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          prefs.sigDataUrl = removeWhiteAndTrim(img);
+          savePrefs();
+          loadSignatureImg(prefs.sigDataUrl, () => {
+            updateSigUI();
+            renderCanvas();
+            closeModal('sig-modal');
+            showToast('签名已自动去白底并保存');
+          });
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    }
+
+    function clearSignature() {
+      prefs.sigDataUrl = '';
+      sigImageObj = null;
+      savePrefs();
+      updateSigUI();
+      renderCanvas();
+      showToast('已清除导师签名');
+    }
+
+    let drawingSig = false, sigPadInk = false;
+    function initSigPad() {
+      const pad = document.getElementById('sig-pad');
+      const ctx = pad.getContext('2d');
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const pos = (e) => {
+        const r = pad.getBoundingClientRect();
+        const pt = e.touches ? e.touches[0] : e;
+        return { x: (pt.clientX - r.left) * (pad.width / r.width), y: (pt.clientY - r.top) * (pad.height / r.height) };
+      };
+      const start = (e) => { e.preventDefault(); drawingSig = true; sigPadInk = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+      const move = (e) => { if (!drawingSig) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
+      const end = () => { drawingSig = false; };
+      pad.addEventListener('mousedown', start);
+      pad.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', end);
+      pad.addEventListener('touchstart', start, { passive: false });
+      pad.addEventListener('touchmove', move, { passive: false });
+      pad.addEventListener('touchend', end);
+    }
+
+    function resetSigPad() {
+      const pad = document.getElementById('sig-pad');
+      pad.getContext('2d').clearRect(0, 0, pad.width, pad.height);
+      sigPadInk = false;
+    }
+
+    function confirmSigPad() {
+      if (!sigPadInk) { showToast('请先在白板上写下签名'); return; }
+      const img = new Image();
+      img.onload = () => {
+        prefs.sigDataUrl = removeWhiteAndTrim(img);
+        savePrefs();
+        loadSignatureImg(prefs.sigDataUrl, () => {
+          updateSigUI();
+          renderCanvas();
+          closeModal('sig-modal');
+          showToast('导师签名已保存');
+        });
+      };
+      img.src = document.getElementById('sig-pad').toDataURL('image/png');
+    }
+
+    // =========================================================================
+    // 2x Retina 1:1 Official SFK Table Renderer
+    // =========================================================================
+    const FONT_SANS = '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+    const FONT_SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif';
+
+    function wrapLines(ctx, text, maxW) {
+      if (!text) return [];
+      const lines = [];
+      for (const para of text.split('\n')) {
+        if (!para) { lines.push(''); continue; }
+        let line = '';
+        for (const ch of para) {
+          if (ctx.measureText(line + ch).width > maxW && line) { lines.push(line); line = ch; }
+          else line += ch;
+        }
+        if (line) lines.push(line);
+      }
+      return lines;
+    }
+
+    function drawCentered(ctx, text, x, y, w, h, lh) {
+      const parts = String(text || '').split('\n');
+      let sy = y + (h - parts.length * lh) / 2 + lh * 0.78;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      for (const p of parts) { ctx.fillText(p, x + w / 2, sy); sy += lh; }
+    }
+
+    function drawLines(ctx, lines, x, y, lh, font) {
+      ctx.font = font;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      let cy = y + lh * 0.82;
+      for (const l of lines) { ctx.fillText(l, x, cy); cy += lh; }
+    }
+
+    function drawSig(ctx, x, y, maxW, maxH) {
+      if (!sigImageObj) return;
+      const r = Math.min(maxW / sigImageObj.width, maxH / sigImageObj.height);
+      const dw = sigImageObj.width * r, dh = sigImageObj.height * r;
+      ctx.drawImage(sigImageObj, x, y + (maxH - dh) / 2, dw, dh);
+    }
+
+    function hLine(ctx, x1, x2, y) { ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); }
+    function vLine(ctx, x, y1, y2) { ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y2); ctx.stroke(); }
+
+    function renderCanvas() {
+      const c = document.getElementById('preview-canvas');
+      if (!c) return;
+      if (currentRecord.mode === 'studio') renderStudio(c);
+      else renderOneOnOne(c);
+    }
+
+    function renderStudio(canvas) {
+      const d = currentRecord;
+      const scale = 2, W = 780, padX = 24, padY = 24, TW = W - padX * 2;
+      const colPcts = [0.132, 0.133, 0.098, 0.136, 0.113, 0.134, 0.117, 0.137];
+      const cols = colPcts.map(p => TW * p);
+      const labelW = cols[0], valW = TW - labelW;
+
+      const tmp = canvas.getContext('2d');
+      const bodyFont = `400 15.5px ${FONT_SANS}`, bodyLH = 24, inX = 18, inY = 16;
+      tmp.font = bodyFont;
+      const cLines = wrapLines(tmp, d.content, valW - inX * 2);
+      const hLines = wrapLines(tmp, d.homework, valW - inX * 2);
+
+      const hHead = 84, hCourse = 50, hMeta = 48;
+      const hContent = Math.max(270, cLines.length * bodyLH + inY * 2 + 12);
+      const hHw = Math.max(170, hLines.length * bodyLH + inY * 2 + 10);
+      const hUnfin = 88, hStu = 88, hTeach = 56;
+      const totalH = padY * 2 + hHead + hCourse + hMeta + hContent + hHw + hUnfin + hStu + hTeach;
+
+      canvas.width = W * scale; canvas.height = totalH * scale;
+      canvas.style.width = W + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, totalH);
+      ctx.strokeStyle = '#18181b'; ctx.fillStyle = '#18181b'; ctx.lineWidth = 1.25;
+
+      let y = padY;
+      const x0 = padX, x1 = padX + TW, xL = x0 + labelW;
+      ctx.strokeRect(x0, y, TW, totalH - padY * 2);
+
+      if (LOGO_IMGS.sfk) {
+        const lh = 64, lw = lh * (LOGO_IMGS.sfk.width / LOGO_IMGS.sfk.height);
+        ctx.drawImage(LOGO_IMGS.sfk, x0 + 18, y + (hHead - lh) / 2, lw, lh);
+      }
+      ctx.font = `400 25px ${FONT_SANS}`;
+      drawCentered(ctx, 'Studio 课程记录表', x0, y, TW, hHead, 30);
+      y += hHead; hLine(ctx, x0, x1, y);
+
+      ctx.font = `400 15px ${FONT_SANS}`;
+      drawCentered(ctx, '课程名称', x0, y, labelW, hCourse, 20);
+      vLine(ctx, xL, y, y + hCourse);
+      ctx.font = `600 20px ${FONT_SANS}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(d.courseName || '', xL + inX, y + hCourse / 2 + 1);
+      y += hCourse; hLine(ctx, x0, x1, y);
+
+      const meta = [
+        ['日期', false], [d.date, true], ['check in', false], [d.checkIn, true],
+        ['check out', false], [d.checkOut, true], ['确认课时数', false], [d.hours, true]
+      ];
+      let cx = x0;
+      meta.forEach(([txt, isVal], idx) => {
+        if (idx > 0) vLine(ctx, cx, y, y + hMeta);
+        ctx.font = isVal ? `500 14.5px ${FONT_SANS}` : `400 14.5px ${FONT_SANS}`;
+        drawCentered(ctx, txt || '', cx, y, cols[idx], hMeta, 20);
+        cx += cols[idx];
+      });
+      y += hMeta; hLine(ctx, x0, x1, y);
+
+      ctx.font = `400 15px ${FONT_SANS}`;
+      drawCentered(ctx, '课程内容', x0, y, labelW, hContent, 20);
+      vLine(ctx, xL, y, y + hContent);
+      drawLines(ctx, cLines, xL + inX, y + inY, bodyLH, bodyFont);
+      y += hContent; hLine(ctx, x0, x1, y);
+
+      ctx.font = `400 15px ${FONT_SANS}`;
+      drawCentered(ctx, '课后作业', x0, y, labelW, hHw, 20);
+      vLine(ctx, xL, y, y + hHw);
+      drawLines(ctx, hLines, xL + inX, y + inY, bodyLH, bodyFont);
+      y += hHw; hLine(ctx, x0, x1, y);
+
+      ctx.font = `400 14.5px ${FONT_SANS}`;
+      drawCentered(ctx, '未完成作业\n学生签字', x0, y, labelW, hUnfin, 20);
+      vLine(ctx, xL, y, y + hUnfin);
+      if (d.unfinishedSign) {
+        ctx.font = `400 16px ${FONT_SANS}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(d.unfinishedSign, xL + inX, y + hUnfin / 2);
+      }
+      y += hUnfin; hLine(ctx, x0, x1, y);
+
+      ctx.font = `400 15px ${FONT_SANS}`;
+      drawCentered(ctx, '学生签字', x0, y, labelW, hStu, 20);
+      vLine(ctx, xL, y, y + hStu);
+      y += hStu; hLine(ctx, x0, x1, y);
+
+      ctx.font = `400 15px ${FONT_SANS}`;
+      drawCentered(ctx, '导师签字', x0, y, labelW, hTeach, 20);
+      vLine(ctx, xL, y, y + hTeach);
+      drawSig(ctx, xL + inX, y + 6, 180, hTeach - 12);
+    }
+
+    function renderOneOnOne(canvas) {
+      const d = currentRecord;
+      const scale = 2, W = 760, padX = 48, topPad = 28, botPad = 42, cnH = 44, cnGap = 10, TW = W - padX * 2;
+      const metaCols = [0.144, 0.143, 0.160, 0.129, 0.139, 0.142, 0.143].map(p => TW * p);
+      const labelW = metaCols[0], valW = TW - labelW;
+
+      const tmp = canvas.getContext('2d');
+      const bodyFont = `400 15px ${FONT_SANS}`, bodyLH = 24, inX = 16, inY = 14;
+      tmp.font = bodyFont;
+      const cLines = wrapLines(tmp, d.content, valW - inX * 2);
+      const hLines = wrapLines(tmp, d.homework, valW - inX * 2);
+
+      const hHead = 78, hCourse = 52, hMeta = 50;
+      const hContent = Math.max(210, cLines.length * bodyLH + inY * 2 + 12);
+      const hHw = Math.max(165, hLines.length * bodyLH + inY * 2 + 10);
+      const hCheck = 48, hSign = 60;
+      const tableH = hHead + hCourse + hMeta + hContent + hHw + hCheck + hSign;
+      const totalH = topPad + cnH + cnGap + tableH + botPad;
+
+      canvas.width = W * scale; canvas.height = totalH * scale;
+      canvas.style.width = W + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, totalH);
+      ctx.strokeStyle = '#18181b'; ctx.fillStyle = '#18181b'; ctx.lineWidth = 1.25;
+
+      const x0 = padX, x1 = padX + TW, xL = x0 + labelW;
+      if (LOGO_IMGS.cn) {
+        const lw = cnH * (LOGO_IMGS.cn.width / LOGO_IMGS.cn.height);
+        ctx.drawImage(LOGO_IMGS.cn, x0 + 2, topPad, lw, cnH);
+      }
+
+      let y = topPad + cnH + cnGap;
+      ctx.strokeRect(x0, y, TW, tableH);
+
+      if (LOGO_IMGS.sfk) {
+        const lh = 56, lw = lh * (LOGO_IMGS.sfk.width / LOGO_IMGS.sfk.height);
+        ctx.drawImage(LOGO_IMGS.sfk, x0 + 14, y + (hHead - lh) / 2, lw, lh);
+      }
+      ctx.font = `700 24px ${FONT_SERIF}`;
+      drawCentered(ctx, '1对1课程记录表', x0, y, TW, hHead, 28);
+      y += hHead; hLine(ctx, x0, x1, y);
+
+      ctx.font = `600 14.5px ${FONT_SERIF}`;
+      drawCentered(ctx, '课程名称', x0, y, labelW, hCourse, 20);
+      vLine(ctx, xL, y, y + hCourse);
+      ctx.font = `600 17px ${FONT_SANS}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(d.courseName || '', xL + inX, y + hCourse / 2 + 1);
+      y += hCourse; hLine(ctx, x0, x1, y);
+
+      const lessonLabel = d.lessonNum ? `第（ ${d.lessonNum} ）次课` : '第（    ）次课';
+      const meta = [
+        ['上课日期', true], [d.date, false], [lessonLabel, true],
+        ['check in', true], [d.checkIn, false], ['check out', true], [d.checkOut, false]
+      ];
+      let cx = x0;
+      meta.forEach(([txt, serif], idx) => {
+        if (idx > 0) vLine(ctx, cx, y, y + hMeta);
+        ctx.font = serif ? `600 14px ${FONT_SERIF}` : `500 14px ${FONT_SANS}`;
+        drawCentered(ctx, txt || '', cx, y, metaCols[idx], hMeta, 20);
+        cx += metaCols[idx];
+      });
+      y += hMeta; hLine(ctx, x0, x1, y);
+
+      ctx.font = `600 14.5px ${FONT_SERIF}`;
+      drawCentered(ctx, '上课内容', x0, y, labelW, hContent, 20);
+      vLine(ctx, xL, y, y + hContent);
+      drawLines(ctx, cLines, xL + inX, y + inY, bodyLH, bodyFont);
+      y += hContent; hLine(ctx, x0, x1, y);
+
+      ctx.font = `600 14.5px ${FONT_SERIF}`;
+      drawCentered(ctx, '课后作业', x0, y, labelW, hHw, 20);
+      vLine(ctx, xL, y, y + hHw);
+      drawLines(ctx, hLines, xL + inX, y + inY, bodyLH, bodyFont);
+      y += hHw; hLine(ctx, x0, x1, y);
+
+      const w1 = TW * 0.447, w2 = TW * 0.268, w3 = TW - w1 - w2;
+      ctx.font = `600 14px ${FONT_SERIF}`;
+      drawCentered(ctx, '上节课作业是否按时按量完成', x0, y, w1, hCheck, 20);
+      vLine(ctx, x0 + w1, y, y + hCheck);
+      drawCentered(ctx, d.homeworkDone === 'yes' ? '是（    ✔    ）' : '是（          ）', x0 + w1, y, w2, hCheck, 20);
+      vLine(ctx, x0 + w1 + w2, y, y + hCheck);
+      drawCentered(ctx, d.homeworkDone === 'no' ? '否（    ✔    ）' : '否（          ）', x0 + w1 + w2, y, w3, hCheck, 20);
+      y += hCheck; hLine(ctx, x0, x1, y);
+
+      ctx.font = `600 14.5px ${FONT_SERIF}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText('学生签名：', x0 + 8, y + hSign / 2);
+      vLine(ctx, x0 + w1, y, y + hSign);
+      ctx.fillText('导师签名：', x0 + w1 + 8, y + hSign / 2);
+      drawSig(ctx, x0 + w1 + 88, y + 6, 180, hSign - 12);
+    }
+
+    // =========================================================================
+    // Export PNG / Clipboard
+    // =========================================================================
+    function getFilename() {
+      const safeDate = (currentRecord.date || formatToday('-')).replace(/[\\\/\s]+/g, '-');
+      const kind = currentRecord.mode === 'studio'
+        ? 'Studio课程记录表'
+        : `1对1课程记录表${currentRecord.lessonNum ? '_第' + currentRecord.lessonNum + '次' : ''}`;
+      return `${safeDate}_${kind}.png`;
+    }
+
+    async function copyImageToClipboard() {
+      const c = document.getElementById('preview-canvas');
+      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+        downloadPNG();
+        return;
+      }
+      try {
+        const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast('已生成并复制高清图片！直接去微信按 Command+V 粘贴发送');
+      } catch {
+        downloadPNG();
+      }
+    }
+
+    function downloadPNG() {
+      const c = document.getElementById('preview-canvas');
+      const a = document.createElement('a');
+      a.download = getFilename();
+      a.href = c.toDataURL('image/png');
+      a.click();
+      showToast('已生成高清图片：' + a.download);
+    }
+
+    // =========================================================================
+    // Modals & Helpers
+    // =========================================================================
+    function openModal(id) {
+      if (id === 'sig-modal') { resetSigPad(); updateSigUI(); }
+      if (id === 'ai-modal') {
+        document.getElementById('ai-base-url').value = prefs.ai.baseUrl || '';
+        document.getElementById('ai-model').value = prefs.ai.model || 'deepseek-chat';
+        document.getElementById('ai-key').value = prefs.ai.apiKey || '';
+      }
+      document.getElementById(id).classList.remove('hidden');
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    function saveAISettings() {
+      prefs.ai = {
+        baseUrl: document.getElementById('ai-base-url').value.trim(),
+        model: document.getElementById('ai-model').value.trim() || 'deepseek-chat',
+        apiKey: document.getElementById('ai-key').value.trim()
+      };
+      savePrefs();
+      closeModal('ai-modal');
+      showToast(prefs.ai.apiKey ? '已启用外部 AI 转化' : '已使用离线智能转化引擎');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+    }
+
+    // Boot
+    window.addEventListener('themechange', renderCanvas);
+    initSigPad();
+    updateSigUI();
+    updateModePills();
+    preloadLogos(() => {
+      loadSignatureImg(prefs.sigDataUrl, () => {
+        if (isUnlocked()) enterApp();
+        else setTimeout(() => document.getElementById('pass-input').focus(), 60);
+      });
+    });
+  </script>
+</body>
+</html>
