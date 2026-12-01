@@ -364,9 +364,29 @@
     }
 
     #preview-canvas {
+      display: none;
+    }
+
+    #preview-img {
       max-width: 100%;
+      width: 100%;
       height: auto;
       display: block;
+      -webkit-touch-callout: default;
+      user-select: none;
+    }
+
+    .mobile-tip {
+      margin-top: 8px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: var(--secondary);
+      color: var(--muted-foreground);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .mobile-tip strong {
+      color: var(--foreground);
     }
 
     /* Toast */
@@ -543,7 +563,8 @@
         id="voice-box"
         class="voice-textarea"
         oninput="onSpeechBoxInput()"
-        placeholder="点下方麦克风直接口述，或按 Mac 听写键（Fn连按两下）说话即可，例如：“下午三点半到五点半本科全日制，卢同学做了sketch页面和优绩主义moodboard，分析了排版案例，作业准备A3素描本”"
+        oncompositionend="onSpeechBoxInput()"
+        placeholder="点下方麦克风直接口述，或点此处用手机键盘 🎙️ 语音输入，例如：“下午三点半到五点半本科全日制，卢同学做了sketch页面和优绩主义moodboard，分析了排版案例，作业准备A3素描本”"
       ></textarea>
 
       <div class="voice-footer">
@@ -567,6 +588,8 @@
           <button onclick="tryExample('one_on_one')" class="demo-chip">1对1示例</button>
         </div>
       </div>
+
+      <div id="mobile-voice-tip" class="mobile-tip hidden"></div>
     </section>
 
     <!-- PREVIEW BAR + 1:1 OFFICIAL TABLE -->
@@ -586,7 +609,7 @@
               <rect width="14" height="14" x="8" y="8" rx="2"/>
               <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
             </svg>
-            <span>生成并复制图片</span>
+            <span id="btn-export-label">生成并复制图片</span>
           </button>
           <button onclick="downloadPNG()" class="btn-outline">下载 PNG</button>
         </div>
@@ -594,6 +617,7 @@
 
       <div id="print-stage" class="paper-stage">
         <canvas id="preview-canvas"></canvas>
+        <img id="preview-img" alt="SFK 课程记录表预览（手机端可长按保存或转发微信）" />
       </div>
     </section>
   </div>
@@ -790,18 +814,55 @@
     }
 
     // =========================================================================
-    // Voice Input (Web Speech API zh-CN + Auto-Convert)
+    // Voice Input (Desktop + iOS Safari Fix + WeChat/Mobile Keyboard Dictation)
     // =========================================================================
+    const UA = navigator.userAgent || '';
+    const IS_MOBILE = /iPhone|iPad|iPod|Android|HarmonyOS|Mobile/i.test(UA);
+    const IS_WECHAT = /MicroMessenger/i.test(UA);
+    const IS_IOS = /iPhone|iPad|iPod/i.test(UA);
+
     let recognition = null;
     let isRecording = false;
     let speechPrefix = '';
     let autoConvertTimer = null;
 
+    function initMobileAdaptiveUI() {
+      const tip = document.getElementById('mobile-voice-tip');
+      const exportLbl = document.getElementById('btn-export-label');
+      if (IS_MOBILE && exportLbl) {
+        exportLbl.textContent = '生成高清图片';
+      }
+      if (IS_WECHAT) {
+        document.getElementById('voice-label').textContent = '呼出键盘语音';
+        tip.innerHTML = '微信内置浏览器不支持网页直连麦克风：点击上方按钮或输入框，直接使用<strong>手机键盘右下角 🎙️ 语音输入</strong>（更快更准），说完自动生成表格；也可点右上角 <strong>⋯ → 在默认浏览器打开</strong>。';
+        tip.classList.remove('hidden');
+      } else if (IS_MOBILE && !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+        document.getElementById('voice-label').textContent = '呼出键盘语音';
+        tip.innerHTML = '提示：点输入框后直接按<strong>手机输入法自带的 🎙️ 语音键</strong>口述，说完自动填入下方表格。';
+        tip.classList.remove('hidden');
+      }
+    }
+
+    function focusKeyboardDictation(customTipHtml) {
+      const box = document.getElementById('voice-box');
+      const tip = document.getElementById('mobile-voice-tip');
+      box.focus();
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (customTipHtml) {
+        tip.innerHTML = customTipHtml;
+        tip.classList.remove('hidden');
+      }
+    }
+
     function toggleVoiceInput() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) {
-        showToast('当前环境不支持直接调麦克风，点进输入框按 Mac 听写键（Fn×2）即可说话');
-        document.getElementById('voice-box').focus();
+      if (IS_WECHAT || !SR) {
+        focusKeyboardDictation(
+          IS_MOBILE
+            ? '已呼出输入框：请点<strong>手机键盘上的 🎙️ 语音图标</strong>直接说话（苹果听写/微信/讯飞/搜狗输入法均支持，国内更快更准），说完自动填表！'
+            : '当前环境不支持直接调麦克风，点进输入框按 <strong>Mac 听写键（Fn 连按两下）</strong> 即可说话。'
+        );
+        showToast(IS_MOBILE ? '请点手机键盘上的 🎙️ 直接说话' : '请按 Mac 听写键（Fn×2）说话');
         return;
       }
       if (isRecording && recognition) {
@@ -811,15 +872,18 @@
       try {
         recognition = new SR();
         recognition.lang = 'zh-CN';
-        recognition.continuous = true;
+        // CRITICAL: iOS Safari & mobile browsers fail or instantly end when continuous=true
+        recognition.continuous = !IS_MOBILE;
         recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+
         const box = document.getElementById('voice-box');
         speechPrefix = box.value.trim();
 
         recognition.onstart = () => {
           isRecording = true;
           document.getElementById('btn-voice').classList.add('recording-pulse');
-          document.getElementById('voice-label').textContent = '正在听你说… 点此完成';
+          document.getElementById('voice-label').textContent = IS_MOBILE ? '正在听… 说完自动停' : '正在听你说… 点此完成';
         };
 
         recognition.onresult = (event) => {
@@ -836,10 +900,15 @@
 
         recognition.onerror = (event) => {
           stopVoiceUI();
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-            showToast('未获麦克风权限，点进输入框按 Mac 听写键（Fn×2）或在 Chrome/Safari 中允许麦克风');
-          } else {
-            showToast('语音中断：' + event.error);
+          if (event.error === 'network' || event.error === 'service-not-allowed' || event.error === 'not-allowed') {
+            focusKeyboardDictation(
+              IS_MOBILE
+                ? '当前手机浏览器语音服务受限：已为你定位输入框，直接点<strong>手机键盘 🎙️ 语音输入</strong>即可秒转文字（无需外网、识别更准）！'
+                : '未获麦克风或语音服务权限：请用 <strong>Mac 听写键（Fn×2）</strong> 或在浏览器允许麦克风权限。'
+            );
+            showToast(IS_MOBILE ? '改用手机键盘 🎙️ 说话，秒出字更稳！' : '已切换提示：可用键盘听写输入');
+          } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+            showToast('语音识别中断：' + event.error);
           }
         };
 
@@ -851,14 +920,15 @@
         recognition.start();
       } catch {
         stopVoiceUI();
-        showToast('无法开启麦克风，点进输入框按 Mac 听写键（Fn×2）即可');
+        focusKeyboardDictation('已定位输入框，直接用<strong>手机键盘 🎙️ 语音键</strong>口述即可自动填表！');
+        showToast('请直接用键盘 🎙️ 语音输入');
       }
     }
 
     function stopVoiceUI() {
       isRecording = false;
       document.getElementById('btn-voice').classList.remove('recording-pulse');
-      document.getElementById('voice-label').textContent = '语音输入';
+      document.getElementById('voice-label').textContent = IS_WECHAT ? '呼出键盘语音' : '语音输入';
     }
 
     function updateClearBtn() {
@@ -1277,7 +1347,9 @@
         ? 'AI 已深度润色并填入预览，确认即可生成图片'
         : (parsed.summary || '已自动填入预览，确认即可生成图片');
       renderCanvas();
-      if (showFeedbackToast) showToast('已自动转化，确认无误点击「生成并复制图片」');
+      if (showFeedbackToast) {
+        showToast(IS_MOBILE ? '已自动转化！长按下方表格图片即可保存或转发微信' : '已自动转化，确认无误点击「生成并复制图片」');
+      }
     }
 
     function overrideMode(mode) {
@@ -1495,6 +1567,11 @@
       if (!c) return;
       if (currentRecord.mode === 'studio') renderStudio(c);
       else renderOneOnOne(c);
+      const img = document.getElementById('preview-img');
+      if (img) {
+        img.src = c.toDataURL('image/png');
+        img.style.maxWidth = (c.width / 2) + 'px';
+      }
     }
 
     function renderStudio(canvas) {
@@ -1693,6 +1770,12 @@
     }
 
     async function copyImageToClipboard() {
+      renderCanvas();
+      if (IS_MOBILE) {
+        document.getElementById('print-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        showToast('高清图已生成！长按下方表格图片即可保存相册或直接转发微信');
+        return;
+      }
       const c = document.getElementById('preview-canvas');
       if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
         downloadPNG();
@@ -1708,6 +1791,12 @@
     }
 
     function downloadPNG() {
+      renderCanvas();
+      if (IS_WECHAT) {
+        document.getElementById('print-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        showToast('微信内限制自动下载：请直接长按下方图片 → 保存到相册或发给朋友');
+        return;
+      }
       const c = document.getElementById('preview-canvas');
       const a = document.createElement('a');
       a.download = getFilename();
@@ -1750,12 +1839,13 @@
       el.textContent = msg;
       el.classList.remove('hidden');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
     }
 
     // Boot
     window.addEventListener('themechange', renderCanvas);
     initSigPad();
+    initMobileAdaptiveUI();
     updateSigUI();
     updateModePills();
     preloadLogos(() => {
