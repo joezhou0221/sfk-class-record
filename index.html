@@ -734,6 +734,7 @@
       document.getElementById('auth-gate').classList.add('hidden');
       document.getElementById('main-app').classList.remove('hidden');
       renderCanvas();
+      checkProxyCapabilities();
     }
 
     function verifyPasscode() {
@@ -758,6 +759,14 @@
     }
 
     function lockApp() {
+      if (isRecording) {
+        if (mediaRecorder && mediaRecorder.state === 'recording') {
+          try { mediaRecorder.onstop = null; mediaRecorder.stop(); } catch {}
+        }
+        cleanupMediaStream();
+        if (recognition) { try { recognition.stop(); } catch {} }
+        stopVoiceUI();
+      }
       try {
         localStorage.removeItem(AUTH_KEY);
         localStorage.removeItem(PASS_STORE_KEY);
@@ -890,7 +899,7 @@
     }
 
     // =========================================================================
-    // Voice Input (Desktop + iOS Safari Fix + WeChat/Mobile Keyboard Dictation)
+    // Voice Input (Cloud SenseVoice HD ASR + Browser Speech & Keyboard Fallback)
     // =========================================================================
     const UA = navigator.userAgent || '';
     const IS_MOBILE = /iPhone|iPad|iPod|Android|HarmonyOS|Mobile/i.test(UA);
@@ -899,12 +908,37 @@
 
     let recognition = null;
     let isRecording = false;
+    let isTranscribing = false;
     let speechPrefix = '';
     let localConvertTimer = null;
     let aiConvertTimer = null;
     let convertSeq = 0;
     let lastAIPolishedText = '';
     let activeAIController = null;
+
+    // Cloud HD ASR recording state
+    let asrAvailable = null; // null = unknown (try cloud), true = ready, false = fallback
+    let mediaRecorder = null;
+    let mediaStream = null;
+    let audioChunks = [];
+    let recTimer = null;
+    let recStartAt = 0;
+    const MAX_REC_SEC = 90;
+
+    function canUseCloudMic() {
+      return !IS_WECHAT && Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+    }
+
+    async function checkProxyCapabilities() {
+      try {
+        const resp = await fetch(AI_PROXY_URL.replace(/\/+$/, '') + '/', { method: 'GET' });
+        if (!resp.ok) return;
+        const info = await resp.json();
+        if (typeof info.asrConfigured === 'boolean') {
+          asrAvailable = info.asrConfigured;
+        }
+      } catch {}
+    }
 
     function initMobileAdaptiveUI() {
       const tip = document.getElementById('mobile-voice-tip');
@@ -914,9 +948,9 @@
       }
       if (IS_WECHAT) {
         document.getElementById('voice-label').textContent = '呼出键盘语音';
-        tip.innerHTML = '微信内置浏览器不支持网页直连麦克风：点击上方按钮或输入框，直接使用<strong>手机键盘右下角 🎙️ 语音输入</strong>（更快更准），说完自动生成表格；也可点右上角 <strong>⋯ → 在默认浏览器打开</strong>。';
+        tip.innerHTML = '微信内置浏览器禁止网页调麦克风：点上方按钮或输入框，直接用<strong>手机键盘 🎙️（微信输入法语音）</strong>说话更快更准；也可点右上角 <strong>⋯ → 在默认浏览器打开</strong>使用网页内置高精录音。';
         tip.classList.remove('hidden');
-      } else if (IS_MOBILE && !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+      } else if (IS_MOBILE && !canUseCloudMic() && !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
         document.getElementById('voice-label').textContent = '呼出键盘语音';
         tip.innerHTML = '提示：点输入框后直接按<strong>手机输入法自带的 🎙️ 语音键</strong>口述，说完自动填入下方表格。';
         tip.classList.remove('hidden');
@@ -934,25 +968,239 @@
       }
     }
 
-    function toggleVoiceInput() {
+    function formatRecTime(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function writeAscii(view, offset, str) {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    }
+
+    function float32ToWavBlob(samples, sampleRate) {
+      const len = samples.length;
+      const buf = new ArrayBuffer(44 + len * 2);
+      const view = new DataView(buf);
+      writeAscii(view, 0, 'RIFF');
+      view.setUint32(4, 36 + len * 2, true);
+      writeAscii(view, 8, 'WAVE');
+      writeAscii(view, 12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeAscii(view, 36, 'data');
+      view.setUint32(40, len * 2, true);
+      let off = 44;
+      for (let i = 0; i < len; i++, off += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return new Blob([buf], { type: 'audio/wav' });
+    }
+
+    async function encodeBlobToWav16k(rawBlob) {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (!AC || !OAC) return null;
+        const arr = await rawBlob.arrayBuffer();
+        const ac = new AC();
+        let decoded;
+        try {
+          decoded = await ac.decodeAudioData(arr.slice(0));
+        } finally {
+          try { ac.close(); } catch {}
+        }
+        const targetRate = 16000;
+        const targetLen = Math.max(1, Math.ceil(decoded.duration * targetRate));
+        const off = new OAC(1, targetLen, targetRate);
+        const src = off.createBufferSource();
+        src.buffer = decoded;
+        src.connect(off.destination);
+        src.start(0);
+        const rendered = await off.startRendering();
+        const pcm = rendered.getChannelData(0);
+        return { blob: float32ToWavBlob(pcm, targetRate), filename: 'recording.wav' };
+      } catch {
+        return null;
+      }
+    }
+
+    function setVoiceBusyUI(busy, label) {
+      const btn = document.getElementById('btn-voice');
+      const lbl = document.getElementById('voice-label');
+      isTranscribing = busy;
+      if (btn) btn.disabled = busy;
+      if (lbl && label) lbl.textContent = label;
+    }
+
+    async function uploadAudioToTranscribe(rawBlob, mimeType) {
+      const passcode = getStoredPasscode();
+      if (!passcode) {
+        showToast('请先输入访问密码');
+        return;
+      }
+      setVoiceBusyUI(true, '高精转字中…');
+      document.getElementById('parsed-summary').textContent = '🎙️ 正在高精识别语音…';
+
+      const wav = await encodeBlobToWav16k(rawBlob);
+      const ext = (mimeType || '').includes('mp4') ? 'm4a' : ((mimeType || '').includes('ogg') ? 'ogg' : 'webm');
+      const finalBlob = wav ? wav.blob : rawBlob;
+      const finalName = wav ? wav.filename : ('recording.' + ext);
+
+      const form = new FormData();
+      form.append('file', finalBlob, finalName);
+
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 25000);
+      try {
+        const resp = await fetch(AI_PROXY_URL.replace(/\/+$/, '') + '/api/transcribe', {
+          method: 'POST',
+          headers: { 'X-SFK-Passcode': passcode },
+          body: form,
+          signal: ctrl.signal
+        });
+        let data = null;
+        try { data = await resp.json(); } catch {}
+
+        if (resp.status === 503 && data && data.code === 'ASR_NOT_CONFIGURED') {
+          asrAvailable = false;
+          setVoiceBusyUI(false, '语音输入');
+          showToast('云端语音暂未配置密钥，已自动切换为浏览器语音');
+          startBrowserSpeechFallback();
+          return;
+        }
+        if (resp.status === 401) {
+          setVoiceBusyUI(false, '语音输入');
+          showToast('访问密码校验未通过，请点右上角锁图标重新登录');
+          return;
+        }
+        if (!resp.ok || !data || !data.ok) {
+          throw new Error((data && data.error) || ('HTTP ' + resp.status));
+        }
+
+        const text = String(data.text || '').trim();
+        setVoiceBusyUI(false, '语音输入');
+        if (!text) {
+          document.getElementById('parsed-summary').textContent = '未识别到清晰语音，请靠近麦克风再试一次';
+          showToast('没听清声音，请靠近麦克风再说一遍');
+          return;
+        }
+
+        const box = document.getElementById('voice-box');
+        const prev = box.value.trim();
+        box.value = prev ? (prev + ' ' + text) : text;
+        updateClearBtn();
+        asrAvailable = true;
+        runConversion(true, true);
+      } catch (err) {
+        setVoiceBusyUI(false, '语音输入');
+        document.getElementById('parsed-summary').textContent = '语音识别暂时繁忙，可重试或直接用键盘 🎙️ 输入';
+        showToast('语音转字失败：' + (err && err.name === 'AbortError' ? '网络超时，请重试' : '请重试或改用键盘 🎙️'));
+      } finally {
+        clearTimeout(tid);
+      }
+    }
+
+    function cleanupMediaStream() {
+      clearInterval(recTimer);
+      recTimer = null;
+      if (mediaStream) {
+        try { mediaStream.getTracks().forEach(t => t.stop()); } catch {}
+        mediaStream = null;
+      }
+      mediaRecorder = null;
+    }
+
+    async function startCloudRecording() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+        mediaStream = stream;
+        audioChunks = [];
+
+        const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+        let chosenMime = '';
+        if (MediaRecorder.isTypeSupported) {
+          chosenMime = candidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+        }
+
+        const mr = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+        mediaRecorder = mr;
+        const usedMime = mr.mimeType || chosenMime || 'audio/webm';
+
+        mr.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) audioChunks.push(ev.data);
+        };
+
+        mr.onstop = () => {
+          const durationMs = Date.now() - recStartAt;
+          const chunksCopy = audioChunks.slice();
+          audioChunks = [];
+          cleanupMediaStream();
+          stopVoiceUI();
+          if (durationMs < 400 || !chunksCopy.length) {
+            showToast('说话时间太短，请说完再点停止');
+            return;
+          }
+          const blob = new Blob(chunksCopy, { type: usedMime });
+          uploadAudioToTranscribe(blob, usedMime);
+        };
+
+        mr.onerror = () => {
+          cleanupMediaStream();
+          stopVoiceUI();
+          showToast('录音中断，请重试或改用键盘 🎙️ 输入');
+        };
+
+        mr.start(250);
+        isRecording = true;
+        recStartAt = Date.now();
+        document.getElementById('btn-voice').classList.add('recording-pulse');
+        document.getElementById('voice-label').textContent = '录音中 00:00 · 点此完成';
+        recTimer = setInterval(() => {
+          const sec = Math.floor((Date.now() - recStartAt) / 1000);
+          document.getElementById('voice-label').textContent = `录音中 ${formatRecTime(sec)} · 点此完成`;
+          if (sec >= MAX_REC_SEC && mediaRecorder && mediaRecorder.state === 'recording') {
+            mediaRecorder.stop();
+          }
+        }, 500);
+      } catch (err) {
+        cleanupMediaStream();
+        stopVoiceUI();
+        if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+          focusKeyboardDictation(
+            IS_MOBILE
+              ? '未开启麦克风权限：请在浏览器允许麦克风，或直接点<strong>手机键盘 🎙️ 语音输入</strong>说话！'
+              : '未开启麦克风权限：请在浏览器地址栏允许麦克风，或按 <strong>Mac 听写键（Fn×2）</strong> 说话。'
+          );
+          showToast('请在浏览器允许麦克风权限，或改用键盘 🎙️ 说话');
+        } else {
+          startBrowserSpeechFallback();
+        }
+      }
+    }
+
+    function startBrowserSpeechFallback() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (IS_WECHAT || !SR) {
         focusKeyboardDictation(
           IS_MOBILE
-            ? '已呼出输入框：请点<strong>手机键盘上的 🎙️ 语音图标</strong>直接说话（苹果听写/微信/讯飞/搜狗输入法均支持，国内更快更准），说完自动填表！'
+            ? '已呼出输入框：请点<strong>手机键盘上的 🎙️ 语音图标</strong>直接说话（微信输入法/苹果听写均支持），说完自动填表！'
             : '当前环境不支持直接调麦克风，点进输入框按 <strong>Mac 听写键（Fn 连按两下）</strong> 即可说话。'
         );
         showToast(IS_MOBILE ? '请点手机键盘上的 🎙️ 直接说话' : '请按 Mac 听写键（Fn×2）说话');
         return;
       }
-      if (isRecording && recognition) {
-        recognition.stop();
-        return;
-      }
       try {
         recognition = new SR();
         recognition.lang = 'zh-CN';
-        // CRITICAL: iOS Safari & mobile browsers fail or instantly end when continuous=true
         recognition.continuous = !IS_MOBILE;
         recognition.interimResults = true;
         recognition.maxAlternatives = 1;
@@ -983,7 +1231,7 @@
           if (event.error === 'network' || event.error === 'service-not-allowed' || event.error === 'not-allowed') {
             focusKeyboardDictation(
               IS_MOBILE
-                ? '当前手机浏览器语音服务受限：已为你定位输入框，直接点<strong>手机键盘 🎙️ 语音输入</strong>即可秒转文字（无需外网、识别更准）！'
+                ? '当前手机浏览器语音服务受限：已为你定位输入框，直接点<strong>手机键盘 🎙️ 语音输入</strong>即可秒转文字！'
                 : '未获麦克风或语音服务权限：请用 <strong>Mac 听写键（Fn×2）</strong> 或在浏览器允许麦克风权限。'
             );
             showToast(IS_MOBILE ? '改用手机键盘 🎙️ 说话，秒出字更稳！' : '已切换提示：可用键盘听写输入');
@@ -1004,6 +1252,28 @@
         stopVoiceUI();
         focusKeyboardDictation('已定位输入框，直接用<strong>手机键盘 🎙️ 语音键</strong>口述即可自动填表！');
         showToast('请直接用键盘 🎙️ 语音输入');
+      }
+    }
+
+    function toggleVoiceInput() {
+      if (isTranscribing) return;
+      if (IS_WECHAT) {
+        focusKeyboardDictation('已呼出输入框：请点<strong>手机键盘上的 🎙️（微信输入法语音）</strong>直接说话，说完自动 AI 润色填表！');
+        showToast('请点手机键盘上的 🎙️ 直接说话');
+        return;
+      }
+      if (isRecording) {
+        if (mediaRecorder && mediaRecorder.state === 'recording') {
+          mediaRecorder.stop();
+        } else if (recognition) {
+          recognition.stop();
+        }
+        return;
+      }
+      if (canUseCloudMic() && asrAvailable !== false) {
+        startCloudRecording();
+      } else {
+        startBrowserSpeechFallback();
       }
     }
 
