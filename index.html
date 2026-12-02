@@ -454,6 +454,7 @@
       margin-bottom: 12px;
     }
     .sig-pad-wrap {
+      position: relative;
       border: 1px solid var(--border);
       border-radius: 12px;
       overflow: hidden;
@@ -464,9 +465,34 @@
       touch-action: none;
       cursor: crosshair;
       width: 100%;
-      height: 148px;
+      height: 156px;
       display: block;
       background: #ffffff;
+    }
+    .sig-pad-hint {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12.5px;
+      color: #a1a1aa;
+      pointer-events: none;
+      user-select: none;
+    }
+    .sig-mini-thumb {
+      max-height: 18px;
+      max-width: 54px;
+      object-fit: contain;
+      background: #ffffff;
+      border-radius: 3px;
+      padding: 1px 3px;
+    }
+    .sig-status {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+      min-height: 18px;
     }
     .modal-foot {
       display: flex;
@@ -537,8 +563,9 @@
       </div>
 
       <div class="topbar-actions">
-        <button onclick="openModal('sig-modal')" class="btn-outline">
+        <button type="button" onclick="openModal('sig-modal')" class="btn-outline">
           <span id="sig-dot" class="dot dot-amber"></span>
+          <img id="sig-mini-thumb" src="" alt="" class="sig-mini-thumb hidden" />
           <span id="sig-entry-label">设置导师签字</span>
         </button>
 
@@ -640,19 +667,28 @@
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px">
-        <span style="color:var(--muted-foreground)">方式一：直接手写签名</span>
-        <button onclick="resetSigPad()" class="btn-ghost">重写</button>
+        <span style="color:var(--muted-foreground)">方式一：鼠标 / 触控板 / 手指直接手写签名</span>
+        <button type="button" onclick="resetSigPad()" class="btn-ghost">重写</button>
       </div>
       <div class="sig-pad-wrap">
-        <canvas id="sig-pad" width="420" height="148" class="sig-pad-canvas"></canvas>
+        <canvas id="sig-pad" width="600" height="200" class="sig-pad-canvas"></canvas>
+        <div id="sig-pad-hint" class="sig-pad-hint">在此处按住书写签名，写完点右下角「保存手写签名」</div>
       </div>
 
+      <div id="sig-modal-status" class="sig-status"></div>
+
       <div class="modal-foot">
-        <label class="file-btn btn-soft">
+        <button type="button" onclick="triggerSigUpload()" class="btn-soft">
           方式二：上传签名截图（自动去白底）
-          <input type="file" accept="image/*" onchange="handleSignatureUpload(event)" class="hidden" />
-        </label>
-        <button onclick="confirmSigPad()" class="btn-primary">保存手写签名</button>
+        </button>
+        <input
+          id="sig-file-input"
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/*"
+          onchange="handleSignatureUpload(event)"
+          style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;"
+        />
+        <button type="button" onclick="confirmSigPad()" class="btn-primary">保存手写签名</button>
       </div>
     </div>
   </div>
@@ -753,9 +789,11 @@
     }
 
     // =========================================================================
-    // Persistent Local Settings (Teacher Signature ONLY)
+    // Persistent Local Settings (Teacher Signature ONLY — localStorage + IndexedDB)
     // =========================================================================
     const STORE_KEY = 'sfk_voice_minimal_v2';
+    const SIG_BACKUP_KEY = 'sfk_sig_backup_v2';
+    const SIG_IDB_NAME = 'sfk_record_store_v1';
 
     function formatToday(sep) {
       const d = new Date();
@@ -779,19 +817,76 @@
       unfinishedSign: ''
     };
 
-    function loadPrefs() {
+    function openSigDB() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) { reject(new Error('no idb')); return; }
+        const req = indexedDB.open(SIG_IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('idb open err'));
+      });
+    }
+
+    async function idbSaveSig(dataUrl) {
       try {
-        const raw = localStorage.getItem(STORE_KEY);
-        if (!raw) return { sigDataUrl: '' };
-        const p = JSON.parse(raw);
-        return { sigDataUrl: p.sigDataUrl || '' };
+        const db = await openSigDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('kv', 'readwrite');
+          if (dataUrl) tx.objectStore('kv').put(dataUrl, 'sig');
+          else tx.objectStore('kv').delete('sig');
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+        return true;
       } catch {
-        return { sigDataUrl: '' };
+        return false;
       }
     }
 
+    async function idbLoadSig() {
+      try {
+        const db = await openSigDB();
+        const val = await new Promise((resolve, reject) => {
+          const tx = db.transaction('kv', 'readonly');
+          const req = tx.objectStore('kv').get('sig');
+          req.onsuccess = () => resolve(req.result || '');
+          req.onerror = () => reject(req.error);
+        });
+        db.close();
+        return typeof val === 'string' ? val : '';
+      } catch {
+        return '';
+      }
+    }
+
+    function loadPrefs() {
+      let sig = '';
+      try {
+        const raw = localStorage.getItem(STORE_KEY);
+        if (raw) {
+          const p = JSON.parse(raw);
+          if (p && p.sigDataUrl) sig = p.sigDataUrl;
+        }
+      } catch {}
+      if (!sig) {
+        try { sig = localStorage.getItem(SIG_BACKUP_KEY) || ''; } catch {}
+      }
+      return { sigDataUrl: sig };
+    }
+
     function savePrefs() {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(prefs)); } catch {}
+      let lsOk = false;
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify({ sigDataUrl: prefs.sigDataUrl || '' }));
+        if (prefs.sigDataUrl) localStorage.setItem(SIG_BACKUP_KEY, prefs.sigDataUrl);
+        else localStorage.removeItem(SIG_BACKUP_KEY);
+        lsOk = true;
+      } catch {}
+      return lsOk;
     }
 
     // =========================================================================
@@ -1164,24 +1259,21 @@
         }
       }
 
-      const stuPat = '[\\u4e00-\\u9fa5]{1,2}同学';
-      const unfinished = [];
-      remaining = remaining.replace(new RegExp(`(?:另外|还有)?\\s*(${stuPat})\\s*(?:上次|上节课)?作业(?:没完成|未完成|没做完|没有完成|未交|没交)[^。；;]*[。；;]?`, 'g'), (_, s) => {
-        if (!unfinished.includes(s)) unfinished.push(s);
-        return '';
-      });
+      const stuPat = '[\\u4e00-\\u9fa5]{1,3}同学';
 
       let homeworkDone = 'none';
       const noHwRe = /(?:上节课|上次)(?:的)?作业.{0,6}(?:没完成|未完成|没做完|没有完成|未按时|没交)[，。；;]?/;
       const yesHwRe = /(?:上节课|上次)(?:的)?作业.{0,6}(?:按时|按量|完成了|做完了|已交|交了|有完成)[，。；;]?/;
-      if (noHwRe.test(remaining)) {
-        homeworkDone = 'no';
-        notes.push('上节作业：否');
-        remaining = remaining.replace(noHwRe, '，');
-      } else if (yesHwRe.test(remaining)) {
-        homeworkDone = 'yes';
-        notes.push('上节作业：是');
-        remaining = remaining.replace(yesHwRe, '，');
+      if (is1v1) {
+        if (noHwRe.test(remaining)) {
+          homeworkDone = 'no';
+          notes.push('上节作业：否');
+          remaining = remaining.replace(noHwRe, '，');
+        } else if (yesHwRe.test(remaining)) {
+          homeworkDone = 'yes';
+          notes.push('上节作业：是');
+          remaining = remaining.replace(yesHwRe, '，');
+        }
       }
 
       let courseName = '';
@@ -1231,7 +1323,7 @@
         if (!s) continue;
 
         let stuName = '';
-        const lead = s.match(new RegExp(`^(?:今天)?(?:给)?(${stuPat})(?:今天|本节课|这边)?[：:，,\\s]*`));
+        const lead = s.match(new RegExp(`^(?:另外|还有)?(?:今天)?(?:给)?(${stuPat})(?:今天|本节课|这边)?[：:，,\\s]*`));
         if (lead) {
           stuName = lead[1];
           stuCount++;
@@ -1278,7 +1370,6 @@
       }
 
       if (stuCount > 0 && mode === 'studio') notes.push(`${stuCount}位同学`);
-      if (unfinished.length) notes.push(`未完成作业：${unfinished.join('、')}`);
 
       const sep = mode === 'studio' ? '\\' : '/';
       return {
@@ -1292,7 +1383,7 @@
         homeworkDone,
         content: contentBlocks.join('\n\n'),
         homework: hwBlocks.join('\n\n'),
-        unfinishedSign: unfinished.join('、'),
+        unfinishedSign: '',
         summary: notes.length ? `已识别：${notes.join(' · ')}` : '已自动整理填入表格，确认后点击生成图片'
       };
     }
@@ -1302,6 +1393,187 @@
       if (!btn) return;
       btn.disabled = loading;
       btn.textContent = loading ? 'AI 正在润色…' : '✨ AI 润色转化';
+    }
+
+    function extractMentionedStudents(rawText) {
+      const text = String(rawText || '');
+      const found = [];
+      const stop = /^(今天|昨天|前天|大家|他们|她们|学生|同学|本科|作品|作品集|基础|基础课|项目|自己|我们|老师|一下|这个|那个|这节|下节|上次|上节|班课|全日制|作业|内容|第一|第二|然后|就是|主要|还有|另外|位同学|个同学|名同学|该同学|此同学|那同学|这同学|女同学|男同学|新同学|老同学|好同学|大同学|小同学|们同学|的同学|和同学|给同学|带同学|跟同学)$/;
+
+      const add = (n) => {
+        const clean = String(n || '').replace(/[:：\s]+$/, '').trim();
+        if (!clean || clean === '同学' || clean.length < 2 || stop.test(clean)) return;
+        if (!found.includes(clean)) found.push(clean);
+      };
+
+      const stuRe = /(?:欧阳|上官|司马|诸葛|夏侯|东方|皇甫|慕容|宇文|长孙|公孙|南宫|[小阿][\u4e00-\u9fa5]|[A-Za-z]{2,12}|[\u4e00-\u9fa5])同学/g;
+      for (const m of text.matchAll(stuRe)) {
+        add(m[0]);
+      }
+      if (!found.length) {
+        for (const m of text.matchAll(/(?:给|带|和|跟)([\u4e00-\u9fa5]{2,3}|[A-Za-z]{2,12})(?=上课|上的|上了|上午的|辅导|讲解|看|聊|改|做)/g)) {
+          add(m[1]);
+        }
+      }
+      if (!found.length) {
+        for (const m of text.matchAll(/(?:^|[；;，,。\s])([\u4e00-\u9fa5]{2,3}|[A-Za-z]{2,12})(?=今天|本节课|这边|做了|画了|完成了|学习了)/g)) {
+          add(m[1]);
+        }
+      }
+      return found;
+    }
+
+    function cleanBulletLine(s) {
+      return String(s || '')
+        .replace(/^\s*\d+[\.、\)）]\s*/, '')
+        .replace(/[;；。]+$/, '')
+        .trim();
+    }
+
+    function isLeakedHomeworkLine(line, hwPlain) {
+      const c = cleanBulletLine(line);
+      if (!c) return false;
+      if (/^(课后作业|作业|回去|回家|下节课之前|下节课前|下次课前)/.test(c)) return true;
+      if (!hwPlain) return false;
+      const coreC = c.replace(/[\s，。；;：:、（）()]/g, '');
+      if (coreC.length < 3) return false;
+      for (const hwItem of hwPlain.split('\n')) {
+        const coreH = cleanBulletLine(hwItem).replace(/^[\u4e00-\u9fa5A-Za-z]{1,6}同学[:：]/, '').replace(/[\s，。；;：:、（）()]/g, '');
+        if (coreH.length < 3) continue;
+        if (coreH.includes(coreC) || coreC.includes(coreH)) return true;
+        // Token overlap check (e.g. "A3素描本准备" vs "准备A3素描本")
+        const charsC = new Set(coreC.split(''));
+        let hit = 0;
+        for (const ch of charsC) { if (coreH.includes(ch)) hit++; }
+        if (hit / Math.max(charsC.size, coreH.length) >= 0.7) return true;
+      }
+      return false;
+    }
+
+    function formatStudentsToText(students, field, mode) {
+      if (!Array.isArray(students) || !students.length) return '';
+      const blocks = [];
+      for (const stu of students) {
+        if (!stu || typeof stu !== 'object') continue;
+        const name = String(stu.name || '').replace(/[:：\s]+$/, '').trim();
+        const rawItems = Array.isArray(stu[field])
+          ? stu[field]
+          : (typeof stu[field] === 'string' && stu[field].trim() ? stu[field].split('\n') : []);
+        const items = rawItems.map(cleanBulletLine).filter(Boolean);
+        if (!items.length) continue;
+        const numbered = items.map((t, i) => `${i + 1}. ${t}`).join('\n');
+        if (mode === 'studio' && name) blocks.push(`${name}：\n${numbered}`);
+        else if (mode === 'one_on_one' && students.length > 1 && name) blocks.push(`${name}：\n${numbered}`);
+        else blocks.push(numbered);
+      }
+      return blocks.join('\n\n');
+    }
+
+    function regroupFlatStudioText(text, mentioned, hwPlainForDedup) {
+      const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+      if (!lines.length) return '';
+
+      const escapedNames = mentioned.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const nameUnion = escapedNames.length
+        ? `(?:${escapedNames.join('|')}|[\\u4e00-\\u9fa5]{1,3}同学|[A-Za-z]{2,12}同学)`
+        : `(?:[\\u4e00-\\u9fa5]{1,3}同学|[A-Za-z]{2,12}同学)`;
+      const headRe = new RegExp(`^(?:\\d+[\\.、\\)）]\\s*)?(${nameUnion})\\s*[:：]\\s*(.*)$`);
+
+      const groups = [];
+      let current = null;
+      let sawHeading = false;
+
+      for (const line of lines) {
+        const m = line.match(headRe);
+        if (m) {
+          sawHeading = true;
+          const name = m[1].trim();
+          const rest = cleanBulletLine(m[2]);
+          current = groups.find(g => g.name === name);
+          if (!current) {
+            current = { name, items: [] };
+            groups.push(current);
+          }
+          if (rest && !(hwPlainForDedup && isLeakedHomeworkLine(rest, hwPlainForDedup))) {
+            current.items.push(rest);
+          }
+        } else {
+          const cleaned = cleanBulletLine(line);
+          if (!cleaned) continue;
+          if (hwPlainForDedup && isLeakedHomeworkLine(cleaned, hwPlainForDedup)) continue;
+          if (!current) {
+            current = { name: '', items: [] };
+            groups.push(current);
+          }
+          current.items.push(cleaned);
+        }
+      }
+
+      if (!sawHeading) {
+        const kept = lines
+          .map(cleanBulletLine)
+          .filter(l => l && !(hwPlainForDedup && isLeakedHomeworkLine(l, hwPlainForDedup)));
+        if (!kept.length) return '';
+        return kept.map((t, i) => `${i + 1}. ${t}`).join('\n');
+      }
+
+      const blocks = [];
+      for (const g of groups) {
+        if (!g.items.length) continue;
+        const body = g.items.map((t, i) => `${i + 1}. ${t}`).join('\n');
+        blocks.push(g.name ? `${g.name}：\n${body}` : body);
+      }
+      return blocks.join('\n\n');
+    }
+
+    function repairAIResult(parsed, rawText, localParsed) {
+      const mode = parsed.mode === 'one_on_one' ? 'one_on_one' : 'studio';
+      const mentioned = extractMentionedStudents(rawText);
+      const out = { ...parsed, mode, unfinishedSign: '' };
+
+      // 1. Worker v2 structured students[] array — highest fidelity
+      if (Array.isArray(parsed.students) && parsed.students.length) {
+        const stuList = parsed.students.map(s => ({
+          name: String((s && s.name) || '').trim(),
+          content: Array.isArray(s && s.content) ? s.content : (s && s.content ? [s.content] : []),
+          homework: Array.isArray(s && s.homework) ? s.homework : (s && s.homework ? [s.homework] : [])
+        }));
+        if (mode === 'studio' && stuList.length === 1 && !stuList[0].name && mentioned.length === 1) {
+          stuList[0].name = mentioned[0];
+        }
+        const cText = formatStudentsToText(stuList, 'content', mode);
+        const hText = formatStudentsToText(stuList, 'homework', mode);
+        if (cText) out.content = cText;
+        if (hText) out.homework = hText;
+        return out;
+      }
+
+      // 2. Legacy flat text safeguard (ensures Studio NEVER loses student names or leaks homework)
+      if (mode === 'studio') {
+        const rawHw = String(out.homework || '').trim();
+        let fixedHw = rawHw ? regroupFlatStudioText(rawHw, mentioned, '') : '';
+        let fixedContent = regroupFlatStudioText(String(out.content || '').trim(), mentioned, fixedHw || rawHw);
+
+        if (mentioned.length === 1) {
+          const singleName = mentioned[0];
+          if (fixedContent && !fixedContent.includes(singleName)) {
+            fixedContent = `${singleName}：\n${fixedContent}`;
+          }
+          if (fixedHw && !fixedHw.includes(singleName)) {
+            fixedHw = `${singleName}：\n${fixedHw}`;
+          }
+        } else if (mentioned.length >= 2) {
+          const hits = mentioned.filter(n => fixedContent.includes(n)).length;
+          if (hits < Math.ceil(mentioned.length / 2) && localParsed && localParsed.content) {
+            fixedContent = localParsed.content;
+            if (localParsed.homework) fixedHw = localParsed.homework;
+          }
+        }
+
+        if (fixedContent) out.content = fixedContent;
+        out.homework = fixedHw;
+      }
+      return out;
     }
 
     function applyParsedRecord(parsed) {
@@ -1326,7 +1598,7 @@
         homeworkDone: hwDone,
         content: String(parsed.content || '').trim(),
         homework: String(parsed.homework || '').trim(),
-        unfinishedSign: String(parsed.unfinishedSign || '').trim()
+        unfinishedSign: ''
       };
       updateModePills();
       renderCanvas();
@@ -1410,8 +1682,9 @@
         const res = await callAIProxy(raw, ctrl.signal);
         if (seq !== convertSeq) return;
         lastAIPolishedText = raw;
-        applyParsedRecord(res.data);
-        const summary = String(res.data.summary || '').trim();
+        const repaired = repairAIResult(res.data, raw, localParsed);
+        applyParsedRecord(repaired);
+        const summary = String(repaired.summary || '').trim();
         document.getElementById('parsed-summary').textContent = summary
           ? (summary.startsWith('✨') ? summary : '✨ ' + summary)
           : '✨ AI 已纠错润色并填入预览';
@@ -1462,144 +1735,375 @@
     }
 
     // =========================================================================
-    // Teacher Signature (Upload with Auto White Removal + Hand-Draw Pad)
+    // Teacher Signature (Smart Upload + Unified Pointer Pad + Dual Persistence)
     // =========================================================================
+    function setSigModalStatus(msg, isErr = false) {
+      const el = document.getElementById('sig-modal-status');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.style.color = isErr ? '#e11d48' : 'var(--muted-foreground)';
+    }
+
     function loadSignatureImg(dataUrl, cb) {
-      if (!dataUrl) { sigImageObj = null; if (cb) cb(); return; }
+      if (!dataUrl) { sigImageObj = null; if (cb) cb(false); return; }
       const img = new Image();
-      img.onload = () => { sigImageObj = img; if (cb) cb(); };
-      img.onerror = () => { sigImageObj = null; if (cb) cb(); };
+      img.onload = () => { sigImageObj = img; if (cb) cb(true); };
+      img.onerror = () => { sigImageObj = null; if (cb) cb(false); };
       img.src = dataUrl;
     }
 
     function updateSigUI() {
       const hasSig = Boolean(prefs.sigDataUrl);
       const dot = document.getElementById('sig-dot');
-      dot.className = hasSig ? 'dot dot-green' : 'dot dot-amber';
-      document.getElementById('sig-entry-label').textContent = hasSig ? '导师已签字' : '设置导师签字';
+      if (dot) dot.className = hasSig ? 'dot dot-green' : 'dot dot-amber';
+      const lbl = document.getElementById('sig-entry-label');
+      if (lbl) lbl.textContent = hasSig ? '导师已签字' : '设置导师签字';
+      const mini = document.getElementById('sig-mini-thumb');
+      if (mini) {
+        if (hasSig) { mini.src = prefs.sigDataUrl; mini.classList.remove('hidden'); }
+        else { mini.src = ''; mini.classList.add('hidden'); }
+      }
       const wrap = document.getElementById('sig-current-wrap');
-      if (hasSig) {
-        document.getElementById('sig-current-img').src = prefs.sigDataUrl;
-        wrap.classList.remove('hidden');
-      } else {
-        wrap.classList.add('hidden');
+      if (wrap) {
+        if (hasSig) {
+          document.getElementById('sig-current-img').src = prefs.sigDataUrl;
+          wrap.classList.remove('hidden');
+        } else {
+          wrap.classList.add('hidden');
+        }
+      }
+    }
+
+    function scaleCanvasToBox(srcCanvas, maxW = 360, maxH = 120) {
+      const sw = srcCanvas.width || 1, sh = srcCanvas.height || 1;
+      const r = Math.min(1, maxW / sw, maxH / sh);
+      const dw = Math.max(1, Math.round(sw * r));
+      const dh = Math.max(1, Math.round(sh * r));
+      const out = document.createElement('canvas');
+      out.width = dw; out.height = dh;
+      out.getContext('2d').drawImage(srcCanvas, 0, 0, sw, sh, 0, 0, dw, dh);
+      return out.toDataURL('image/png');
+    }
+
+    function trimPadCanvas(pad) {
+      try {
+        const w = pad.width, h = pad.height;
+        const ctx = pad.getContext('2d');
+        const d = ctx.getImageData(0, 0, w, h).data;
+        let minX = w, minY = h, maxX = -1, maxY = -1;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            if (d[(y * w + x) * 4 + 3] > 12) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX < minX || maxY < minY) return '';
+        const padPx = 8;
+        const cx = Math.max(0, minX - padPx), cy = Math.max(0, minY - padPx);
+        const cw = Math.min(w - cx, maxX - minX + padPx * 2);
+        const ch = Math.min(h - cy, maxY - minY + padPx * 2);
+        const cropped = document.createElement('canvas');
+        cropped.width = cw; cropped.height = ch;
+        cropped.getContext('2d').drawImage(pad, cx, cy, cw, ch, 0, 0, cw, ch);
+        return scaleCanvasToBox(cropped, 360, 120);
+      } catch {
+        return scaleCanvasToBox(pad, 360, 120);
       }
     }
 
     function removeWhiteAndTrim(img) {
-      const maxW = 600;
-      const sc = img.width > maxW ? maxW / img.width : 1;
-      const w = Math.max(1, Math.round(img.width * sc));
-      const h = Math.max(1, Math.round(img.height * sc));
+      const natW = img.naturalWidth || img.width || 1;
+      const natH = img.naturalHeight || img.height || 1;
+      const maxDim = 720;
+      const sc = Math.max(natW, natH) > maxDim ? maxDim / Math.max(natW, natH) : 1;
+      const w = Math.max(1, Math.round(natW * sc));
+      const h = Math.max(1, Math.round(natH * sc));
+
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       const ctx = c.getContext('2d');
       ctx.drawImage(img, 0, 0, w, h);
-      const id = ctx.getImageData(0, 0, w, h);
-      const d = id.data;
-      let minX = w, minY = h, maxX = 0, maxY = 0;
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
+
+      try {
+        const id = ctx.getImageData(0, 0, w, h);
+        const d = id.data;
+
+        // Sample border pixels to auto-detect transparent / dark-mode / white paper background
+        let bLumSum = 0, bAlphaSum = 0, bCount = 0;
+        const samplePx = (x, y) => {
           const i = (y * w + x) * 4;
-          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          if (d[i + 3] < 20 || lum > 225) {
-            d[i + 3] = 0;
-          } else {
-            if (lum > 180) d[i + 3] = Math.round(((225 - lum) / 45) * 255);
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
+          bAlphaSum += d[i + 3];
+          bLumSum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          bCount++;
+        };
+        const stepX = Math.max(1, Math.floor(w / 24));
+        const stepY = Math.max(1, Math.floor(h / 24));
+        for (let x = 0; x < w; x += stepX) { samplePx(x, 0); samplePx(x, h - 1); }
+        for (let y = 0; y < h; y += stepY) { samplePx(0, y); samplePx(w - 1, y); }
+        const avgBorderAlpha = bCount ? bAlphaSum / bCount : 255;
+        const avgBorderLum = bCount ? bLumSum / bCount : 255;
+
+        let minX = w, minY = h, maxX = -1, maxY = -1;
+
+        if (avgBorderAlpha < 60) {
+          // Already transparent PNG: ensure white/light ink is darkened for white table
+          let inkLumSum = 0, inkCnt = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (d[i + 3] > 30) {
+              inkLumSum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              inkCnt++;
+            }
+          }
+          const makeDark = inkCnt > 0 && (inkLumSum / inkCnt) > 195;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const i = (y * w + x) * 4;
+              if (d[i + 3] > 18) {
+                if (makeDark) { d[i] = 20; d[i + 1] = 20; d[i + 2] = 24; }
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+              } else {
+                d[i + 3] = 0;
+              }
+            }
+          }
+        } else if (avgBorderLum < 120) {
+          // Dark-mode screenshot (light ink on dark background) -> dark ink on transparent
+          const cut = Math.min(210, avgBorderLum + 38);
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const i = (y * w + x) * 4;
+              const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              if (d[i + 3] < 20 || lum <= cut) {
+                d[i + 3] = 0;
+              } else {
+                const strength = Math.min(1, (lum - cut) / Math.max(30, 235 - cut));
+                d[i] = 20; d[i + 1] = 20; d[i + 2] = 24;
+                d[i + 3] = Math.round(strength * 255);
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+              }
+            }
+          }
+        } else {
+          // Light / white paper background -> adaptive white removal
+          const cut = Math.max(175, Math.min(232, avgBorderLum - 26));
+          const soft = Math.max(120, cut - 45);
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const i = (y * w + x) * 4;
+              const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              if (d[i + 3] < 20 || lum >= cut) {
+                d[i + 3] = 0;
+              } else {
+                if (lum > soft) d[i + 3] = Math.round(((cut - lum) / (cut - soft)) * 255);
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+              }
+            }
           }
         }
+
+        if (maxX <= minX || maxY <= minY) {
+          // Safety fallback: never save an empty blank PNG
+          return scaleCanvasToBox(c, 360, 120);
+        }
+
+        ctx.putImageData(id, 0, 0);
+        const padPx = 8;
+        const cx = Math.max(0, minX - padPx), cy = Math.max(0, minY - padPx);
+        const cw = Math.min(w - cx, maxX - minX + padPx * 2);
+        const ch = Math.min(h - cy, maxY - minY + padPx * 2);
+        const cropped = document.createElement('canvas');
+        cropped.width = cw; cropped.height = ch;
+        cropped.getContext('2d').drawImage(c, cx, cy, cw, ch, 0, 0, cw, ch);
+        return scaleCanvasToBox(cropped, 360, 120);
+      } catch {
+        return scaleCanvasToBox(c, 360, 120);
       }
-      ctx.putImageData(id, 0, 0);
-      if (maxX <= minX || maxY <= minY) return c.toDataURL('image/png');
-      const pad = 6;
-      const cx = Math.max(0, minX - pad), cy = Math.max(0, minY - pad);
-      const cw = Math.min(w - cx, maxX - minX + pad * 2);
-      const ch = Math.min(h - cy, maxY - minY + pad * 2);
-      const out = document.createElement('canvas');
-      out.width = cw; out.height = ch;
-      out.getContext('2d').drawImage(c, cx, cy, cw, ch, 0, 0, cw, ch);
-      return out.toDataURL('image/png');
+    }
+
+    async function commitSignature(dataUrl, successMsg) {
+      if (!dataUrl) {
+        setSigModalStatus('未检测到有效签名笔迹，请重试', true);
+        showToast('未检测到有效签名，请重试');
+        return;
+      }
+      prefs.sigDataUrl = dataUrl;
+      const lsOk = savePrefs();
+      const idbOk = await idbSaveSig(dataUrl);
+      loadSignatureImg(prefs.sigDataUrl, (loaded) => {
+        if (!loaded) {
+          setSigModalStatus('签名图片加载失败，请重试或换一张 PNG/JPG 截图', true);
+          return;
+        }
+        updateSigUI();
+        renderCanvas();
+        closeModal('sig-modal');
+        if (lsOk || idbOk) {
+          showToast(successMsg + '（已自动签在表格最底部）');
+        } else {
+          showToast('已签在当前表格底部（当前无痕/内置窗口关闭后可能不留存，建议用 Safari/Chrome 正常打开）');
+        }
+      });
+    }
+
+    function triggerSigUpload() {
+      const inp = document.getElementById('sig-file-input');
+      if (!inp) return;
+      inp.value = '';
+      inp.click();
     }
 
     function handleSignatureUpload(e) {
       const file = e.target.files?.[0];
       if (!file) return;
+      setSigModalStatus('正在处理签名图片…');
+
+      const handleLoadedImg = (img) => {
+        try {
+          const cleaned = removeWhiteAndTrim(img);
+          commitSignature(cleaned, '签名已自动去底并保存');
+        } catch {
+          setSigModalStatus('签名图片处理失败，请换一张 PNG/JPG 截图或直接手写', true);
+          showToast('签名处理失败，请换 PNG/JPG 截图或直接手写');
+        }
+      };
+
       const reader = new FileReader();
       reader.onload = (ev) => {
         const img = new Image();
-        img.onload = () => {
-          prefs.sigDataUrl = removeWhiteAndTrim(img);
-          savePrefs();
-          loadSignatureImg(prefs.sigDataUrl, () => {
-            updateSigUI();
-            renderCanvas();
-            closeModal('sig-modal');
-            showToast('签名已自动去白底并保存');
-          });
+        img.onload = () => handleLoadedImg(img);
+        img.onerror = () => {
+          setSigModalStatus('当前图片格式暂不支持（如部分 HEIC 原图），请截图成 PNG/JPG 后上传或直接手写', true);
+          showToast('图片格式暂不支持，请用 PNG/JPG 截图或直接手写');
         };
         img.src = ev.target.result;
       };
+      reader.onerror = () => {
+        setSigModalStatus('读取图片失败，请重试或直接手写签名', true);
+        showToast('读取图片失败，请重试');
+      };
       reader.readAsDataURL(file);
-      e.target.value = '';
     }
 
-    function clearSignature() {
+    async function clearSignature() {
       prefs.sigDataUrl = '';
       sigImageObj = null;
       savePrefs();
+      await idbSaveSig('');
       updateSigUI();
       renderCanvas();
+      setSigModalStatus('已清除导师签名');
       showToast('已清除导师签名');
     }
 
-    let drawingSig = false, sigPadInk = false;
+    let drawingSig = false, sigPadInk = false, activePointerId = null;
     function initSigPad() {
       const pad = document.getElementById('sig-pad');
       const ctx = pad.getContext('2d');
-      ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 2.8;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      const applyBrush = () => {
+        ctx.strokeStyle = '#111111';
+        ctx.fillStyle = '#111111';
+        ctx.lineWidth = 3.8;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+      };
+      applyBrush();
+
       const pos = (e) => {
         const r = pad.getBoundingClientRect();
-        const pt = e.touches ? e.touches[0] : e;
-        return { x: (pt.clientX - r.left) * (pad.width / r.width), y: (pt.clientY - r.top) * (pad.height / r.height) };
+        const pt = (e.touches && e.touches[0]) ? e.touches[0] : e;
+        const rw = r.width || pad.width;
+        const rh = r.height || pad.height;
+        return { x: (pt.clientX - r.left) * (pad.width / rw), y: (pt.clientY - r.top) * (pad.height / rh) };
       };
-      const start = (e) => { e.preventDefault(); drawingSig = true; sigPadInk = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
-      const move = (e) => { if (!drawingSig) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
-      const end = () => { drawingSig = false; };
-      pad.addEventListener('mousedown', start);
-      pad.addEventListener('mousemove', move);
-      window.addEventListener('mouseup', end);
-      pad.addEventListener('touchstart', start, { passive: false });
-      pad.addEventListener('touchmove', move, { passive: false });
-      pad.addEventListener('touchend', end);
+
+      const hideHint = () => {
+        const hint = document.getElementById('sig-pad-hint');
+        if (hint) hint.classList.add('hidden');
+      };
+
+      const startStroke = (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        drawingSig = true;
+        sigPadInk = true;
+        hideHint();
+        setSigModalStatus('');
+        applyBrush();
+        if (e.pointerId !== undefined && pad.setPointerCapture) {
+          activePointerId = e.pointerId;
+          try { pad.setPointerCapture(e.pointerId); } catch {}
+        }
+        const p = pos(e);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + 0.1, p.y + 0.1);
+        ctx.stroke();
+      };
+
+      const moveStroke = (e) => {
+        if (!drawingSig) return;
+        if (activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+        e.preventDefault();
+        const p = pos(e);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      };
+
+      const endStroke = (e) => {
+        if (!drawingSig) return;
+        if (activePointerId !== null && e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+        drawingSig = false;
+        activePointerId = null;
+      };
+
+      if (window.PointerEvent) {
+        pad.addEventListener('pointerdown', startStroke);
+        pad.addEventListener('pointermove', moveStroke);
+        pad.addEventListener('pointerup', endStroke);
+        pad.addEventListener('pointercancel', endStroke);
+        window.addEventListener('pointerup', endStroke);
+      } else {
+        pad.addEventListener('mousedown', startStroke);
+        pad.addEventListener('mousemove', moveStroke);
+        window.addEventListener('mouseup', endStroke);
+        pad.addEventListener('touchstart', startStroke, { passive: false });
+        pad.addEventListener('touchmove', moveStroke, { passive: false });
+        pad.addEventListener('touchend', endStroke);
+      }
     }
 
     function resetSigPad() {
       const pad = document.getElementById('sig-pad');
       pad.getContext('2d').clearRect(0, 0, pad.width, pad.height);
       sigPadInk = false;
+      drawingSig = false;
+      activePointerId = null;
+      const hint = document.getElementById('sig-pad-hint');
+      if (hint) hint.classList.remove('hidden');
+      setSigModalStatus('');
     }
 
     function confirmSigPad() {
-      if (!sigPadInk) { showToast('请先在白板上写下签名'); return; }
-      const img = new Image();
-      img.onload = () => {
-        prefs.sigDataUrl = removeWhiteAndTrim(img);
-        savePrefs();
-        loadSignatureImg(prefs.sigDataUrl, () => {
-          updateSigUI();
-          renderCanvas();
-          closeModal('sig-modal');
-          showToast('导师签名已保存');
-        });
-      };
-      img.src = document.getElementById('sig-pad').toDataURL('image/png');
+      if (!sigPadInk) {
+        setSigModalStatus('请先在上方白框里按住鼠标 / 触控板写下签名', true);
+        showToast('请先在白板上写下签名');
+        return;
+      }
+      const pad = document.getElementById('sig-pad');
+      const cleaned = trimPadCanvas(pad);
+      if (!cleaned) {
+        setSigModalStatus('白板里未检测到笔迹，请按住触控板或鼠标再写一次', true);
+        showToast('未检测到笔迹，请按住触控板再写一次');
+        return;
+      }
+      commitSignature(cleaned, '手写签名已保存');
     }
 
     // =========================================================================
@@ -1735,10 +2239,6 @@
       ctx.font = `400 14.5px ${FONT_SANS}`;
       drawCentered(ctx, '未完成作业\n学生签字', x0, y, labelW, hUnfin, 20);
       vLine(ctx, xL, y, y + hUnfin);
-      if (d.unfinishedSign) {
-        ctx.font = `400 16px ${FONT_SANS}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(d.unfinishedSign, xL + inX, y + hUnfin / 2);
-      }
       y += hUnfin; hLine(ctx, x0, x1, y);
 
       ctx.font = `400 15px ${FONT_SANS}`;
@@ -1919,7 +2419,15 @@
     initMobileAdaptiveUI();
     updateSigUI();
     updateModePills();
-    preloadLogos(() => {
+    preloadLogos(async () => {
+      if (!prefs.sigDataUrl) {
+        const idbSig = await idbLoadSig();
+        if (idbSig) {
+          prefs.sigDataUrl = idbSig;
+          savePrefs();
+          updateSigUI();
+        }
+      }
       loadSignatureImg(prefs.sigDataUrl, () => {
         if (isUnlocked()) enterApp();
         else setTimeout(() => document.getElementById('pass-input').focus(), 60);
