@@ -197,6 +197,7 @@
       transition: opacity 0.15s, background 0.15s, border-color 0.15s;
     }
     button:hover, .file-btn:hover { opacity: 0.88; }
+    button:disabled { opacity: 0.62; cursor: wait; }
 
     .btn-primary {
       background: var(--primary);
@@ -541,13 +542,6 @@
           <span id="sig-entry-label">设置导师签字</span>
         </button>
 
-        <button onclick="openModal('ai-modal')" title="高级设置（可选接入外部AI）" class="btn-outline btn-icon">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
-          </svg>
-        </button>
-
         <button onclick="lockApp()" title="锁定页面" class="btn-outline btn-icon">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <rect width="18" height="11" x="3" y="11" rx="2"/>
@@ -564,7 +558,8 @@
         class="voice-textarea"
         oninput="onSpeechBoxInput()"
         oncompositionend="onSpeechBoxInput()"
-        placeholder="点下方麦克风直接口述，或点此处用手机键盘 🎙️ 语音输入，例如：“下午三点半到五点半本科全日制，卢同学做了sketch页面和优绩主义moodboard，分析了排版案例，作业准备A3素描本”"
+        onkeydown="if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); runConversion(true, true); }"
+        placeholder="点下方麦克风直接口述，或点此处用手机键盘 🎙️ 语音输入，说完自动 AI 润色填表，例如：“下午三点半到五点半本科全日制，周同学今天学习了怎么做头脑风暴，作业回去准备A3素描本”"
       ></textarea>
 
       <div class="voice-footer">
@@ -578,7 +573,7 @@
             <span id="voice-label">语音输入</span>
           </button>
 
-          <button onclick="runConversion(true)" class="btn-soft">立即转化</button>
+          <button id="btn-convert" onclick="runConversion(true, true)" class="btn-soft">✨ AI 润色转化</button>
           <button id="btn-clear-box" onclick="clearVoiceBox()" class="btn-ghost hidden">清空</button>
         </div>
 
@@ -662,34 +657,6 @@
     </div>
   </div>
 
-  <!-- MODAL: Optional External AI Setting -->
-  <div id="ai-modal" class="modal-backdrop hidden">
-    <div class="modal-box">
-      <div class="modal-head">
-        <div>
-          <h3>白话转化引擎设置</h3>
-          <p>默认内置离线解析引擎，无需配置 Key 即可直接用</p>
-        </div>
-        <button onclick="closeModal('ai-modal')" class="btn-ghost">关闭</button>
-      </div>
-
-      <p style="margin:0 0 12px;font-size:12px;color:var(--muted-foreground);background:var(--secondary);padding:10px 12px;border-radius:10px">
-        如希望用 DeepSeek / OpenAI 等大模型做更深度润色，可在此填入你自己的接口信息（仅存在你的本机浏览器，不上传任何服务器）。
-      </p>
-
-      <input id="ai-base-url" type="text" placeholder="Base URL，如 https://api.deepseek.com/v1" class="field-input" />
-      <div class="field-row">
-        <input id="ai-model" type="text" placeholder="模型名，如 deepseek-chat" class="field-input" />
-        <input id="ai-key" type="password" placeholder="API Key（留空走离线）" class="field-input" />
-      </div>
-
-      <div class="modal-foot" style="justify-content:flex-end">
-        <button onclick="closeModal('ai-modal')" class="btn-ghost">取消</button>
-        <button onclick="saveAISettings()" class="btn-primary">保存</button>
-      </div>
-    </div>
-  </div>
-
   <script>
     (function ensureStandaloneTheme() {
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
@@ -697,9 +664,11 @@
     })();
 
     // =========================================================================
-    // Password Gate (Salted Hash — works identically on HTTPS, HTTP, and file://)
+    // Cloudflare Worker AI Proxy + Password Gate (API Key stays strictly server-side)
     // =========================================================================
-    const AUTH_KEY = 'sfk_unlocked_v1';
+    const AI_PROXY_URL = 'https://sfk-ai.joezhou0221.workers.dev';
+    const AUTH_KEY = 'sfk_unlocked_v2';
+    const PASS_STORE_KEY = 'sfk_passcode_v2';
     const PASS_DIGEST = '5a7e517776613207';
 
     function hashPasscode(raw) {
@@ -713,8 +682,16 @@
       return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
     }
 
+    function getStoredPasscode() {
+      try { return localStorage.getItem(PASS_STORE_KEY) || ''; } catch { return ''; }
+    }
+
     function isUnlocked() {
-      try { return localStorage.getItem(AUTH_KEY) === PASS_DIGEST; } catch { return false; }
+      try {
+        return localStorage.getItem(AUTH_KEY) === PASS_DIGEST && Boolean(localStorage.getItem(PASS_STORE_KEY));
+      } catch {
+        return false;
+      }
     }
 
     function enterApp() {
@@ -727,9 +704,13 @@
       const inp = document.getElementById('pass-input');
       const err = document.getElementById('auth-err');
       const card = document.getElementById('auth-card');
-      if (hashPasscode(inp.value) === PASS_DIGEST) {
+      const val = inp.value.trim();
+      if (hashPasscode(val) === PASS_DIGEST) {
         err.textContent = '';
-        try { localStorage.setItem(AUTH_KEY, PASS_DIGEST); } catch {}
+        try {
+          localStorage.setItem(AUTH_KEY, PASS_DIGEST);
+          localStorage.setItem(PASS_STORE_KEY, val);
+        } catch {}
         enterApp();
       } else {
         err.textContent = '密码不正确，请重新输入';
@@ -741,7 +722,10 @@
     }
 
     function lockApp() {
-      try { localStorage.removeItem(AUTH_KEY); } catch {}
+      try {
+        localStorage.removeItem(AUTH_KEY);
+        localStorage.removeItem(PASS_STORE_KEY);
+      } catch {}
       document.getElementById('pass-input').value = '';
       document.getElementById('auth-err').textContent = '';
       document.getElementById('main-app').classList.add('hidden');
@@ -769,7 +753,7 @@
     }
 
     // =========================================================================
-    // Persistent Local Settings (Teacher Signature & Optional AI Key ONLY)
+    // Persistent Local Settings (Teacher Signature ONLY)
     // =========================================================================
     const STORE_KEY = 'sfk_voice_minimal_v2';
 
@@ -798,14 +782,11 @@
     function loadPrefs() {
       try {
         const raw = localStorage.getItem(STORE_KEY);
-        if (!raw) return { sigDataUrl: '', ai: { baseUrl: '', model: 'deepseek-chat', apiKey: '' } };
+        if (!raw) return { sigDataUrl: '' };
         const p = JSON.parse(raw);
-        return {
-          sigDataUrl: p.sigDataUrl || '',
-          ai: { baseUrl: '', model: 'deepseek-chat', apiKey: '', ...(p.ai || {}) }
-        };
+        return { sigDataUrl: p.sigDataUrl || '' };
       } catch {
-        return { sigDataUrl: '', ai: { baseUrl: '', model: 'deepseek-chat', apiKey: '' } };
+        return { sigDataUrl: '' };
       }
     }
 
@@ -824,7 +805,11 @@
     let recognition = null;
     let isRecording = false;
     let speechPrefix = '';
-    let autoConvertTimer = null;
+    let localConvertTimer = null;
+    let aiConvertTimer = null;
+    let convertSeq = 0;
+    let lastAIPolishedText = '';
+    let activeAIController = null;
 
     function initMobileAdaptiveUI() {
       const tip = document.getElementById('mobile-voice-tip');
@@ -914,7 +899,9 @@
 
         recognition.onend = () => {
           stopVoiceUI();
-          if (document.getElementById('voice-box').value.trim()) runConversion(false);
+          clearTimeout(localConvertTimer);
+          clearTimeout(aiConvertTimer);
+          if (document.getElementById('voice-box').value.trim()) runConversion(true, true);
         };
 
         recognition.start();
@@ -942,14 +929,39 @@
     }
 
     function scheduleAutoConvert() {
-      clearTimeout(autoConvertTimer);
-      if (prefs.ai && prefs.ai.apiKey && prefs.ai.baseUrl) return;
-      autoConvertTimer = setTimeout(() => {
-        if (document.getElementById('voice-box').value.trim()) runConversion(false);
-      }, 450);
+      clearTimeout(localConvertTimer);
+      clearTimeout(aiConvertTimer);
+      const raw = document.getElementById('voice-box').value.trim();
+      if (!raw) {
+        convertSeq++;
+        if (activeAIController) { activeAIController.abort(); activeAIController = null; }
+        setConvertLoading(false);
+        return;
+      }
+      if (activeAIController && raw !== lastAIPolishedText) {
+        convertSeq++;
+        activeAIController.abort();
+        activeAIController = null;
+        setConvertLoading(false);
+      }
+      localConvertTimer = setTimeout(() => {
+        if (document.getElementById('voice-box').value.trim()) runConversion(false, false);
+      }, 380);
+      if (!isRecording) {
+        aiConvertTimer = setTimeout(() => {
+          const cur = document.getElementById('voice-box').value.trim();
+          if (cur && cur !== lastAIPolishedText) runConversion(false, true);
+        }, 1600);
+      }
     }
 
     function clearVoiceBox() {
+      clearTimeout(localConvertTimer);
+      clearTimeout(aiConvertTimer);
+      convertSeq++;
+      lastAIPolishedText = '';
+      if (activeAIController) { activeAIController.abort(); activeAIController = null; }
+      setConvertLoading(false);
       document.getElementById('voice-box').value = '';
       updateClearBtn();
       currentRecord = {
@@ -964,6 +976,8 @@
     }
 
     function tryExample(type) {
+      clearTimeout(localConvertTimer);
+      clearTimeout(aiConvertTimer);
       const box = document.getElementById('voice-box');
       if (type === 'studio') {
         box.value = '今天下午三点半到五点半本科全日制，卢同学今天做了sketch页面，还头脑风暴了优绩主义主题的moodboard，带他分析了优秀案例如何发展页面和排版，作业回去准备A3素描本；林同学页面转纸完成加一页一共15页，回去继续完成调研；陈同学基础课做了修图和书籍排版，作业积累更多图像素材。另外陈同学上次作业没完成。';
@@ -971,7 +985,7 @@
         box.value = '今天上午10点到12点，第6次课，给王同学上的作品集1对1辅导，上节课作业按时完成了。今天主要梳理了项目二的调研逻辑，讨论了拼贴实验手法，一起看了三个当代艺术参考案例，下节课之前把6张拼贴实验做完并排成2页电子版。';
       }
       updateClearBtn();
-      runConversion(true);
+      runConversion(true, true);
     }
 
     // =========================================================================
@@ -1283,72 +1297,145 @@
       };
     }
 
-    async function parseWithOptionalAI(rawText) {
-      const { baseUrl, model, apiKey } = prefs.ai || {};
-      if (!apiKey || !baseUrl) return null;
-      const endpoint = baseUrl.replace(/\/+$/, '') + '/chat/completions';
-      const sys = `你是SFK斯芬克教务助理。将老师的口语语音记录转为严格JSON（无任何多余文字或Markdown）：
-{"mode":"studio或one_on_one","courseName":"课程名","date":"日期(班课用2026\\\\12\\\\1，1对1用2026/12/1)","checkIn":"HH:MM","checkOut":"HH:MM","hours":"如2H","lessonNum":"纯数字或空","homeworkDone":"yes或no或none","content":"规范分点课程内容","homework":"规范课后作业","unfinishedSign":"未完成作业学生姓名或空"}`;
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: model || 'deepseek-chat',
-          temperature: 0.2,
-          messages: [
-            { role: 'system', content: sys },
-            { role: 'user', content: `今天日期：${formatToday('/')}；口述内容：${rawText}` }
-          ]
-        })
-      });
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      const data = await resp.json();
-      const txt = (data.choices?.[0]?.message?.content || '').replace(/^```json\s*/i, '').replace(/```$/, '').trim();
-      return JSON.parse(txt);
+    function setConvertLoading(loading) {
+      const btn = document.getElementById('btn-convert');
+      if (!btn) return;
+      btn.disabled = loading;
+      btn.textContent = loading ? 'AI 正在润色…' : '✨ AI 润色转化';
     }
 
-    async function runConversion(showFeedbackToast) {
+    function applyParsedRecord(parsed) {
+      const mode = parsed.mode === 'one_on_one' ? 'one_on_one' : 'studio';
+      const sep = mode === 'studio' ? '\\' : '/';
+      const rawDate = String(parsed.date || '').trim();
+      const normDate = rawDate
+        ? (mode === 'studio' ? rawDate.replace(/\//g, '\\') : rawDate.replace(/\\/g, '/'))
+        : formatToday(sep);
+      const checkIn = String(parsed.checkIn || '').trim();
+      const checkOut = String(parsed.checkOut || '').trim();
+      const hwDone = ['yes', 'no', 'none'].includes(parsed.homeworkDone) ? parsed.homeworkDone : 'none';
+
+      currentRecord = {
+        mode,
+        courseName: String(parsed.courseName || '').trim() || (mode === 'one_on_one' ? '作品集 1对1 辅导' : '本科全日制-记录表'),
+        date: normDate,
+        checkIn,
+        checkOut,
+        hours: String(parsed.hours || '').trim() || (checkIn && checkOut ? calcHours(checkIn, checkOut) : ''),
+        lessonNum: String(parsed.lessonNum || '').replace(/[^\d]/g, ''),
+        homeworkDone: hwDone,
+        content: String(parsed.content || '').trim(),
+        homework: String(parsed.homework || '').trim(),
+        unfinishedSign: String(parsed.unfinishedSign || '').trim()
+      };
+      updateModePills();
+      renderCanvas();
+    }
+
+    async function callAIProxy(rawText, signal) {
+      const passcode = getStoredPasscode();
+      if (!passcode) {
+        const err = new Error('访问密码未保存');
+        err.code = 'NO_PASS';
+        throw err;
+      }
+      const endpoint = AI_PROXY_URL.replace(/\/+$/, '') + '/api/convert';
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SFK-Passcode': passcode
+        },
+        body: JSON.stringify({
+          text: rawText,
+          today: formatToday('/'),
+          preferredMode: currentRecord.mode
+        }),
+        signal
+      });
+      if (resp.status === 401) {
+        const err = new Error('访问密码校验失败');
+        err.code = 'AUTH';
+        throw err;
+      }
+      let payload = null;
+      try { payload = await resp.json(); } catch {}
+      if (!resp.ok || !payload || !payload.ok || !payload.data) {
+        const err = new Error((payload && payload.error) || ('HTTP ' + resp.status));
+        err.code = 'UPSTREAM';
+        err.status = resp.status;
+        throw err;
+      }
+      return { data: payload.data, model: payload.model || '' };
+    }
+
+    async function runConversion(showFeedbackToast, useAI = true) {
       const raw = document.getElementById('voice-box').value.trim();
       if (!raw) {
         if (showFeedbackToast) showToast('请先语音输入或说一句话');
         return;
       }
 
-      let parsed = null;
-      let viaAI = false;
-      if (prefs.ai && prefs.ai.apiKey && prefs.ai.baseUrl) {
-        document.getElementById('parsed-summary').textContent = 'AI 正在转化润色…';
-        try {
-          parsed = await parseWithOptionalAI(raw);
-          viaAI = true;
-        } catch {
-          showToast('外部 AI 暂不可用，已自动使用离线引擎转化');
-        }
+      const localParsed = parseLocally(raw);
+
+      if (!useAI) {
+        if (raw === lastAIPolishedText) return;
+        applyParsedRecord(localParsed);
+        document.getElementById('parsed-summary').textContent = isRecording
+          ? '正在实时预览，说完自动 AI 润色…'
+          : (localParsed.summary ? localParsed.summary + ' · 即将 AI 润色…' : '已实时预览，停顿后自动 AI 润色…');
+        return;
       }
 
-      if (!parsed) parsed = parseLocally(raw);
+      clearTimeout(localConvertTimer);
+      clearTimeout(aiConvertTimer);
+      if (activeAIController) {
+        activeAIController.abort();
+        activeAIController = null;
+      }
 
-      currentRecord = {
-        mode: parsed.mode === 'one_on_one' ? 'one_on_one' : 'studio',
-        courseName: parsed.courseName || (parsed.mode === 'one_on_one' ? '作品集 1对1 辅导' : '本科全日制-记录表'),
-        date: parsed.date || formatToday(parsed.mode === 'one_on_one' ? '/' : '\\'),
-        checkIn: parsed.checkIn || '',
-        checkOut: parsed.checkOut || '',
-        hours: parsed.hours || (parsed.checkIn && parsed.checkOut ? calcHours(parsed.checkIn, parsed.checkOut) : ''),
-        lessonNum: parsed.lessonNum || '',
-        homeworkDone: parsed.homeworkDone || 'none',
-        content: parsed.content || '',
-        homework: parsed.homework || '',
-        unfinishedSign: parsed.unfinishedSign || ''
-      };
+      const seq = ++convertSeq;
+      if (raw !== lastAIPolishedText) {
+        applyParsedRecord(localParsed);
+      }
 
-      updateModePills();
-      document.getElementById('parsed-summary').textContent = viaAI
-        ? 'AI 已深度润色并填入预览，确认即可生成图片'
-        : (parsed.summary || '已自动填入预览，确认即可生成图片');
-      renderCanvas();
-      if (showFeedbackToast) {
-        showToast(IS_MOBILE ? '已自动转化！长按下方表格图片即可保存或转发微信' : '已自动转化，确认无误点击「生成并复制图片」');
+      setConvertLoading(true);
+      document.getElementById('parsed-summary').textContent = '✨ AI 正在纠错并润色排版…';
+
+      const ctrl = new AbortController();
+      activeAIController = ctrl;
+      const timeoutId = setTimeout(() => ctrl.abort(), 22000);
+
+      try {
+        const res = await callAIProxy(raw, ctrl.signal);
+        if (seq !== convertSeq) return;
+        lastAIPolishedText = raw;
+        applyParsedRecord(res.data);
+        const summary = String(res.data.summary || '').trim();
+        document.getElementById('parsed-summary').textContent = summary
+          ? (summary.startsWith('✨') ? summary : '✨ ' + summary)
+          : '✨ AI 已纠错润色并填入预览';
+        if (showFeedbackToast) {
+          showToast(IS_MOBILE ? '✨ AI 润色完成！长按下方表格图片即可保存或转发微信' : '✨ AI 润色完成，确认无误点击「生成并复制图片」');
+        }
+      } catch (err) {
+        if (seq !== convertSeq) return;
+        applyParsedRecord(localParsed);
+        if (err && (err.code === 'AUTH' || err.code === 'NO_PASS')) {
+          document.getElementById('parsed-summary').textContent = '访问密码校验未通过，请点右上角锁图标重新输入密码';
+          if (showFeedbackToast) showToast('访问密码已失效，请点右上角锁图标重新输入密码');
+        } else {
+          document.getElementById('parsed-summary').textContent = 'AI 当前排队繁忙，已先用本地引擎填表（稍后可再点「✨ AI 润色转化」）';
+          if (showFeedbackToast) {
+            showToast('AI 正在排队繁忙，已先用本地引擎填入，稍后可再点一次润色');
+          }
+        }
+      } finally {
+        clearTimeout(timeoutId);
+        if (seq === convertSeq) {
+          activeAIController = null;
+          setConvertLoading(false);
+        }
       }
     }
 
@@ -1810,27 +1897,11 @@
     // =========================================================================
     function openModal(id) {
       if (id === 'sig-modal') { resetSigPad(); updateSigUI(); }
-      if (id === 'ai-modal') {
-        document.getElementById('ai-base-url').value = prefs.ai.baseUrl || '';
-        document.getElementById('ai-model').value = prefs.ai.model || 'deepseek-chat';
-        document.getElementById('ai-key').value = prefs.ai.apiKey || '';
-      }
       document.getElementById(id).classList.remove('hidden');
     }
 
     function closeModal(id) {
       document.getElementById(id).classList.add('hidden');
-    }
-
-    function saveAISettings() {
-      prefs.ai = {
-        baseUrl: document.getElementById('ai-base-url').value.trim(),
-        model: document.getElementById('ai-model').value.trim() || 'deepseek-chat',
-        apiKey: document.getElementById('ai-key').value.trim()
-      };
-      savePrefs();
-      closeModal('ai-modal');
-      showToast(prefs.ai.apiKey ? '已启用外部 AI 转化' : '已使用离线智能转化引擎');
     }
 
     let toastTimer = null;
